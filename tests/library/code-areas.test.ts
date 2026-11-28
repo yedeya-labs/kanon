@@ -8,6 +8,7 @@ import {
 } from '../../scripts/lib/code-areas.mjs';
 import { codeAreasCli } from '../../scripts/code-areas.mjs';
 import { referenceCorpus } from '../../scripts/spec-lib.mjs';
+import { TABLE_EXT } from '../../scripts/lib/test-conventions.mjs';
 import { auditPaths } from '../../scripts/doc-path-guard.mjs';
 import { ROOT } from './helpers/adopter.js';
 
@@ -181,6 +182,17 @@ describe('the readers, on a tree', () => {
     expect(referenceCorpus(declared, [])).toEqual(['docs/d.md', 'docs/qa/stack.md', 'src/a.ts', 'tests/c.test.ts']);
     const undeclared = tree(files);
     expect(referenceCorpus(undeclared, [])).toEqual(['docs/d.md', 'lib/b.ts', 'src/a.ts', 'tests/c.test.ts']);
+  });
+
+  it('referenceCorpus reads every language the test-convention table reads, and markdown (kanon#1806)', () => {
+    // ADR 0012: a Python test names its id in its docstring, a Go test in its subtest name, and
+    // `spec-coverage` counts either as a lock. A corpus of `.ts`, `.tsx`, `.mjs` and `.md` alone
+    // left those, and a `.js` test, out of the renumber check, which then called every
+    // reference acknowledged. The table's own list, not a copy of it, so a new row is read too.
+    const cited = Object.fromEntries(TABLE_EXT.split('|').map((e) => [`tests/t.${e}`, '[ORD-1]']));
+    const root = tree({ ...cited, 'docs/d.md': '', 'tests/data.json': '', 'tests/notes.txt': '' });
+    expect(referenceCorpus(root, [])).toEqual(['docs/d.md', ...Object.keys(cited)].sort());
+    for (const f of ['tests/t.py', 'tests/t.go', 'tests/t.js', 'tests/t.cjs']) expect(referenceCorpus(root, [])).toContain(f);
   });
 
   it('referenceCorpus reads the tracked files, so an untracked dependency tree is not the corpus (kanon#266)', () => {

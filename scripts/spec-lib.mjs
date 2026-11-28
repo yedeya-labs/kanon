@@ -45,6 +45,7 @@ import { execFileSync } from 'node:child_process';
 import { accessSync, constants, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { codeTrees, isTestPath, readCodeAreas } from './lib/code-areas.mjs';
+import { TABLE_EXT } from './lib/test-conventions.mjs';
 
 export const SPEC_DIR = 'docs/qa/specs';
 export const REGISTRY = join(SPEC_DIR, '_id-registry.json');
@@ -424,6 +425,9 @@ function importedAs(file) {
   return [file, stem, ...(Object.hasOwn(EMITTED, m[3]) ? EMITTED[m[3]] : []).map((ext) => stem + ext)];
 }
 
+/** A file the reference corpus reads: a language the test-convention table reads, or markdown. */
+const CITING = new RegExp(`\\.(?:${TABLE_EXT}|md)$`);
+
 /** The tree an `[AREA-N]` reference outside the specs can live in beside the code areas: the
  *  project's documents, at Kanon's fixed path. */
 export const REFERENCE_DOCS = 'docs';
@@ -449,6 +453,12 @@ export const REFERENCE_DOCS = 'docs';
  * stack's. Outside a git repository (a fixture tree, an exported archive) the walk stands in,
  * as it does in `spec-coverage.mjs`.
  *
+ * IN EVERY LANGUAGE THE TEST-CONVENTION TABLE READS, AND MARKDOWN (kanon#1806). The filter was
+ * `.ts`, `.tsx`, `.mjs` and `.md`, so a Python or Go test that names its id as ADR 0012 says, or a
+ * `.js` one, was never read: `spec-coverage` counted it as a lock while the renumber check called
+ * every reference acknowledged. The extensions are the table's (`TABLE_EXT`), so a row added there
+ * is read here, as `citation-shift` and `doc-path-guard` read it.
+ *
  * AND NEVER CRASHES ON A FILE IT CANNOT READ. A dangling symlink anywhere in the tree used to
  * throw `ENOENT` out of `statSync`, which `spec-id-renumbered` reports as a stack trace rather
  * than as a finding. A file the corpus cannot read is a file no consumer can read either — they
@@ -470,7 +480,7 @@ export function referenceCorpus(root = process.cwd(), pipelineDirs) {
   const scope = trees === null ? null : [...new Set([...trees, `${REFERENCE_DOCS}/`])];
   const files = trackedFiles(root) ?? walkTree(root, scope);
   return [...new Set(files.map((f) => f.split('\\').join('/')))]
-    .filter((f) => /\.(ts|tsx|mjs|md)$/.test(f))
+    .filter((f) => CITING.test(f))
     .filter((f) => scope === null || scope.some((d) => f.startsWith(d)))
     .filter((f) => !f.startsWith(`${SPEC_DIR}/`))
     // A declared directory covers what is under it, a declared file only itself (#728); the
