@@ -139,16 +139,13 @@ export const pageQuery = (list, first) => {
 // `retryable` is cli/gh-retry.mjs's, shared with `kanon init` and `kanon milestones` (kanon#1607).
 
 /**
- * One GraphQL call, its `data` returned. Retries a secondary rate limit or a gateway error;
- * stops on a GraphQL error, a failed call, or a primary rate limit about to run out.
- * @param {ReadDeps} deps @param {string} query @param {Record<string, string | number | null>} vars
+ * One `gh` call, tried again, after 30, 60 and 90 s, while GitHub answers with a secondary rate
+ * limit or a gateway error (`docs/metrics.md`). Every call the reader makes goes through it, the
+ * GraphQL ones and REST's read of a pull request's renamed files alike (kanon#1805).
+ * @param {ReadDeps} deps @param {string[]} args
+ * @returns {Promise<GhResult>}
  */
-async function graphql(deps, query, vars) {
-  const args = ['api', 'graphql', '-f', `query=${query}`];
-  for (const [k, v] of Object.entries(vars)) {
-    if (v === null) continue;
-    args.push(typeof v === 'number' ? '-F' : '-f', `${k}=${v}`);
-  }
+async function ghRetried(deps, args) {
   /** @type {GhResult} */
   let r = { status: null, stdout: '', stderr: '' };
   for (let attempt = 0; attempt <= RETRIES; attempt += 1) {
@@ -159,6 +156,21 @@ async function graphql(deps, query, vars) {
       await deps.sleep(30_000 * (attempt + 1));
     }
   }
+  return r;
+}
+
+/**
+ * One GraphQL call, its `data` returned. Retries a secondary rate limit or a gateway error;
+ * stops on a GraphQL error, a failed call, or a primary rate limit about to run out.
+ * @param {ReadDeps} deps @param {string} query @param {Record<string, string | number | null>} vars
+ */
+async function graphql(deps, query, vars) {
+  const args = ['api', 'graphql', '-f', `query=${query}`];
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === null) continue;
+    args.push(typeof v === 'number' ? '-F' : '-f', `${k}=${v}`);
+  }
+  const r = await ghRetried(deps, args);
   /** @type {any} */
   let doc;
   try {
@@ -305,11 +317,12 @@ export function toPullRequest(node, renames = new Map()) {
 }
 
 /**
- * A renamed file's old path, by its new one, from REST, which GraphQL lacks.
+ * A renamed file's old path, by its new one, from REST, which GraphQL lacks. A call that fails
+ * on any page, the first or a later one, is tried again whole, as a GraphQL call is.
  * @param {ReadDeps} deps @param {string} repo @param {number} number
  */
 async function renamesOf(deps, repo, number) {
-  const r = await deps.gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${number}/files?per_page=100`]);
+  const r = await ghRetried(deps, ['api', '--paginate', '--slurp', `repos/${repo}/pulls/${number}/files?per_page=100`]);
   if (r.status !== 0) throw new LeftOut('unreadable');
   /** @type {any[]} */
   let files;
