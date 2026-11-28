@@ -37,7 +37,7 @@ import { execFileSync } from 'node:child_process';
 import { CONFLICT_WHY, conflictState } from './conflict-state.mjs';
 import { AWAITING_REVIEW_HOURS } from './lead-reconcile.mjs';
 import { checkPartition, readPr } from './merge-gate.mjs';
-import { hydrate, reviewPrs, verdictOnHead } from './review-recovery.mjs';
+import { hydrate, openPrs, reviewPrs, verdictOnHead } from './review-recovery.mjs';
 import { reviewAttempts, reviewRunsFor, whyNoChurn } from './review-run-evidence.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 
@@ -158,8 +158,9 @@ function main() {
     console.error('red-unreviewed: GITHUB_REPOSITORY must be set');
     process.exit(2);
   }
-  const candidates = reviewPrs(ghJson(['pr', 'list', '--repo', REPO, '--state', 'open',
-    '--limit', '100', '--json', 'number,state,isDraft,labels']));
+  // EVERY open PR (#1804): the report's "every open … PR was examined" is true only of a
+  // full read, and a capped one dropped the oldest.
+  const candidates = reviewPrs(openPrs(REPO));
   const unreadable = [];
   const prs = hydrate(candidates, { json: ghJson, onError: (n) => unreadable.push(n) });
   const found = redUnreviewed(prs);

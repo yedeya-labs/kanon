@@ -179,6 +179,22 @@ export function reviewPrs(prs) {
 }
 
 /**
+ * EVERY open PR, paged, in the shape `reviewPrs` reads (#1804). This read `gh pr list
+ * --limit 100`, which lists newest first, so with more than 100 open PRs the OLDEST were
+ * never read: the PRs parked longest were the ones neither this recovery nor
+ * `red-unreviewed.mjs` could see, and the latter still reported every one as examined.
+ * The cost is one listing call per 100 open PRs.
+ * @param {string} [repo]
+ * @param {(args: string[]) => string} [run]  `gh`, returning its stdout
+ * @returns {{number: number, state: string, isDraft: boolean, labels: {name: string}[]}[]}
+ */
+export function openPrs(repo = REPO, run = gh) {
+  return run(['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`,
+    '--jq', '.[] | {number, state: (.state | ascii_upcase), isDraft: .draft, labels: [.labels[] | {name}]}'])
+    .split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
+/**
  * What this tick should do about the PRs it can see.
  *
  * PURE, so the decision is testable without GitHub — the property that matters is
@@ -411,8 +427,7 @@ function main() {
     console.error('review-recovery: GITHUB_REPOSITORY must be set');
     process.exit(2);
   }
-  const candidates = reviewPrs(ghJson(['pr', 'list', '--repo', REPO, '--state', 'open',
-    '--limit', '100', '--json', 'number,state,isDraft,labels']));
+  const candidates = reviewPrs(openPrs(REPO));
   const unreadable = [];
   const prs = hydrate(candidates, { onError: (n) => unreadable.push(n) });
   for (const n of unreadable) {

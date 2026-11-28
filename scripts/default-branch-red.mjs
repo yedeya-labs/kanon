@@ -17,8 +17,9 @@
 //    failing job, or, when one is open already, comments on it once per new red run;
 //  - GREEN: it closes the open issue, naming the green run.
 // The open issue is found by its marker, `<!-- kanon:default-branch-red -->`, never by its title,
-// and only in an issue the Lead's App opened: a person who quotes the marker in an issue of their
-// own (`K-AGENT-45`) has that issue left alone, and so is a run marker they quote in a comment.
+// among every open issue (#1804), and only in an issue the Lead's App opened: a person who quotes
+// the marker in an issue of their own (`K-AGENT-45`) has that issue left alone, and so is a run
+// marker they quote in a comment.
 // Every post is signed as the Lead (plan 0005 §3.3).
 //
 // ── A REPOSITORY THAT WATCHES ITS OWN DEFAULT BRANCH ──────────────────────────
@@ -90,6 +91,20 @@ const bare = (login) => String(login ?? '').replace(/^app\//, '').replace(/\[bot
  */
 export function ownIssue(issues, lead) {
   return issues.find((i) => String(i.body ?? '').includes(MARKER) && bare(i.author?.login) === bare(lead)) ?? null;
+}
+
+/**
+ * EVERY open issue, paged, as `ownIssue` reads them (#1804). This read `gh issue list --limit 500`,
+ * newest first, so once 500 newer issues were open the tracking issue fell out of view: a red tick
+ * filed a second one, and a green one closed neither. Pull requests, which the issues listing also
+ * returns, are left out. The cost is one listing call per 100 open issues.
+ * @param {string} repo @param {(args: string[]) => string} run `gh`, returning its stdout
+ * @returns {Array<{ number: number, body: string | null, author: { login: string } }>}
+ */
+export function openIssues(repo, run) {
+  return run(['api', '--paginate', `repos/${repo}/issues?state=open&per_page=100`,
+    '--jq', '.[] | select(.pull_request == null) | {number, body, author: {login: .user.login}}'])
+    .split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
 /**
@@ -180,7 +195,7 @@ if (isCliEntry(import.meta.url)) {
       if (first) job = { name: String(first.name), url: String(first.html_url) };
     }
     const lead = appLogin('Lead');
-    const found = ownIssue(/** @type {Array<{ number: number, body?: string | null, author?: { login?: string } | null }>} */ (json(['issue', 'list', '--repo', REPO, '--state', 'open', '--limit', '500', '--json', 'number,body,author'])), lead);
+    const found = ownIssue(openIssues(REPO, gh), lead);
     const open = found
       ? { number: found.number, texts: [String(found.body ?? ''), ...ownTexts(json(['issue', 'view', String(found.number), '--repo', REPO, '--json', 'comments']).comments ?? [], lead)] }
       : null;

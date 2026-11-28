@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { CI_WORKFLOW, MARKER, nextStep, declaredWatcher, notedRuns, ownIssue, ownTexts } from '../../scripts/default-branch-red.mjs';
+import { CI_WORKFLOW, MARKER, nextStep, declaredWatcher, notedRuns, openIssues, ownIssue, ownTexts } from '../../scripts/default-branch-red.mjs';
 
 // kanon#1568 (the Owner's decision of 2026-11-06): two pull requests, each green on its own base,
 // merged minutes apart and turned the default branch red, and nothing said so. A red push run of
@@ -60,6 +60,31 @@ describe('a red default branch (#1568)', () => {
       { body: '<!-- kanon:default-branch-red run=43 -->', author: { login: 'a-person' } },
     ];
     expect([...notedRuns(ownTexts(comments, lead))]).toEqual([41]);
+  });
+
+  // #1804: the lookup read the newest 500 open issues, so once 500 newer ones were open the
+  // tracking issue fell out of view: a red tick filed a second, and a green one closed neither.
+  it('finds its issue among EVERY open issue, not the newest 500 (#1804)', () => {
+    const TOTAL = 600;
+    const lead = 'example-lead';
+    const row = (i: number) => (i === 1
+      ? { number: 1, body: `${MARKER}\nred`, author: { login: 'example-lead[bot]' } }
+      : { number: i, body: 'another issue', author: { login: 'a-person' } });
+    const newest = (n: number) => Array.from({ length: Math.min(n, TOTAL) }, (_, k) => row(TOTAL - k));
+    const gh = (args: string[]) => {
+      const at = args.indexOf('--limit');
+      if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(newest(at === -1 ? 30 : Number(args[at + 1])));
+      if (args[0] === 'api' && args.some((a) => a.includes('issues?state=open'))) {
+        return newest(args.includes('--paginate') ? TOTAL : 100).map((r) => JSON.stringify(r)).join('\n') + '\n';
+      }
+      throw new Error(`unexpected gh ${args.join(' ')}`);
+    };
+    const all = openIssues('o/r', gh);
+    expect(all).toHaveLength(TOTAL);
+    expect(ownIssue(all, lead)?.number).toBe(1);
+    const src = readFileSync('scripts/default-branch-red.mjs', 'utf8');
+    expect(src, 'the CLI looks its issue up in that listing').toMatch(/ownIssue\(openIssues\(REPO, gh\)/);
+    expect(src).not.toMatch(/'issue', 'list'/);
   });
 
   it('signs every post as the Lead, and refuses to run without GITHUB_REPOSITORY', () => {
