@@ -8,8 +8,8 @@
 #     workflow is no lane caller, kanon#152), passes only its own inputs through by the
 #     same name, maps exactly the lane's secrets explicitly (never `secrets: inherit`), and
 #     grants at least the permissions the lane declares (top level or any of its jobs);
-#   - a job that calls any other Kanon workflow maps its secrets by name or passes none,
-#     never `secrets: inherit`;
+#   - a job that calls any other Kanon workflow maps each of its secrets by name to one
+#     repository secret, or passes none: never `secrets: inherit` or `toJSON(secrets)`;
 #   - a caller of the telemetry collector passes no `url` or `writer-role` without `audience`,
 #     from a release on the token path, which refuses them (kanon#845);
 #   - every Kanon reference under `.github/` pins one exact version, the one this runs at;

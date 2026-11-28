@@ -114,6 +114,8 @@ const has = (v, x) => {
 };
 /** POSIX `[[:space:]]` in the C locale. */
 const SP = '[ \\t\\n\\v\\f\\r]';
+/** A mapped secret's value: exactly one repository secret, by name (K-AGENT-47). */
+const ONE_SECRET = new RegExp(`^\\$\\{\\{${SP}*secrets\\.[A-Za-z0-9_]+${SP}*\\}\\}$`);
 
 // ── YAML, through yq, in batches ────────────────────────────────────────────────────────
 /** @type {Map<string, { ok: boolean, doc?: unknown }>} */
@@ -418,9 +420,19 @@ for (const f of WORKFLOWS) {
         fail(f, `the job \`${tsv(name)}\` passes ${legacy.map((k) => `\`${k}:\``).join(' and ')} to Kanon's telemetry collector without \`audience:\`, as callers of the SigV4 path did: the collector refuses ${legacy.length > 1 ? 'them' : 'it'} before it mints a token, so every run is red, and nothing is sent or registered. Run \`kanon init --telemetry\` again to write the new caller, which passes neither and sends to Kanon's hosted store; or, for a store of your own, add \`audience:\` beside \`url:\`${legacy.includes('writer-role') ? ' and remove `writer-role:`' : ''} (docs/telemetry.md, "Collect the rows"; telemetry.legacy-inputs)`);
       }
     }
-    if (wf === lane || !Object.hasOwn(v, 'secrets') || isObject(v.secrets)) continue;
+    if (wf === lane || !Object.hasOwn(v, 'secrets')) continue;
     if (!tsv(name)) continue;
-    fail(f, `the job \`${tsv(name)}\` calls Kanon's ${tsv(wf)} workflow with \`secrets: ${tsv(tostring(v.secrets))}\`; map each secret it takes by name, or pass none (\`secrets: inherit\` would hand every secret to Kanon's code; plan 0001 decision 7)`);
+    if (!isObject(v.secrets)) {
+      fail(f, `the job \`${tsv(name)}\` calls Kanon's ${tsv(wf)} workflow with \`secrets: ${tsv(tostring(v.secrets))}\`; map each secret it takes by name, or pass none (\`secrets: inherit\` would hand every secret to Kanon's code; plan 0001 decision 7)`);
+      continue;
+    }
+    // A mapping is not enough: each value is one repository secret, as a lane caller's is below.
+    // `${{ toJSON(secrets) }}` under any name is `secrets: inherit` under another (kanon#1799).
+    for (const [rk, rv] of Object.entries(v.secrets)) {
+      const k = tsv(rk);
+      const val = tsv(tostring(rv));
+      if (k && !ONE_SECRET.test(val)) fail(f, `the job \`${tsv(name)}\` calls Kanon's ${tsv(wf)} workflow and maps \`${k}\` to \`${val}\`; map each secret it takes to a single repository secret, by name (\`toJSON(secrets)\`, like \`secrets: inherit\`, would hand every secret to Kanon's code; K-AGENT-47)`);
+    }
   }
   if (!lane) continue;
   CALLERS += 1;
@@ -641,7 +653,7 @@ for (const f of WORKFLOWS) {
       const k = tsv(rk);
       const v = tsv(tostring(rv));
       if (!k) continue;
-      if (!new RegExp(`^\\$\\{\\{${SP}*secrets\\.[A-Za-z0-9_]+${SP}*\\}\\}$`).test(v)) fail(f, `maps \`${k}\` to \`${v}\`; map each one to a single repository secret`);
+      if (!ONE_SECRET.test(v)) fail(f, `maps \`${k}\` to \`${v}\`; map each one to a single repository secret`);
     }
     // The role the lane mints for: its `# KANON ROLE:` line (plan 0005 §3.5). The App secrets
     // name the Author or the Judge, which two or four roles share, so they no longer say it.
