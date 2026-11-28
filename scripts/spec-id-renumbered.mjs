@@ -45,7 +45,7 @@
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { idPattern, loadPrefixes, loadRenumbered, parseAll, referenceCorpus } from './spec-lib.mjs';
+import { RegistryError, idPattern, loadPrefixes, loadRenumbered, parseAll, referenceCorpus } from './spec-lib.mjs';
 import { printDefaults, readEscalationFile } from './lib/escalation-paths.mjs';
 
 export const MARKER = /renumber-checked:\s*([A-Z]+-\d+)/g;
@@ -113,7 +113,16 @@ export const renumberFindings = (renumbered, files) => {
 };
 
 const main = () => {
-  const renumbered = loadRenumbered();
+  // An unparseable registry is not an empty trail (kanon#1801): checking against `{}` would pass.
+  let renumbered;
+  try {
+    renumbered = loadRenumbered();
+  } catch (e) {
+    if (!(e instanceof RegistryError)) throw e;
+    console.error(`spec-id-renumbered: ${e.message}`);
+    process.exitCode = 1;
+    return;
+  }
   const known = new Set(parseAll().map((i) => i.id).filter(Boolean));
   // The tooling tests are out of the corpus, and which they are depends on the adopter's
   // declared pipeline code (`K-LAYOUT-8`, kanon#54); the corpus's trees are its declared code

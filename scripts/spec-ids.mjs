@@ -40,7 +40,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimedFloor, openPrClaims } from './spec-id-claims.mjs';
-import { DECL, REGISTRY, RENUMBERED, SPEC_DIR, loadPrefixes, loadRegistry, loadRenumbered, parseAll, parseSpec, specFiles } from './spec-lib.mjs';
+import { DECL, REGISTRY, RENUMBERED, RegistryError, SPEC_DIR, loadPrefixes, loadRegistry, loadRenumbered, parseAll, parseSpec, specFiles } from './spec-lib.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 
 const APPLY = process.argv.includes('--apply') || process.env.APPLY === '1';
@@ -146,7 +146,10 @@ export function report(onDisk, { after, behind }, applied) {
 }
 
 function run() {
+  // Both halves of the registry are read before anything is written (kanon#1801): one that
+  // does not parse stops the run in `loadRegistry`, with every spec and the registry untouched.
   const onDisk = loadRegistry();
+  const trail = loadRenumbered();
   const { prs, why } = siblings();
   const floor = prs ? claimedFloor(prs) : {};
   const result = allocate({ registry: onDisk, floor });
@@ -155,7 +158,6 @@ function run() {
     for (const w of result.writes) writeFileSync(w.path, w.text);
     // The renumber trail rides in the same file (RA-2004) and is never the allocator's to
     // change: `loadRegistry` hands over the marks only, so it is written back verbatim.
-    const trail = loadRenumbered();
     const out = Object.keys(trail).length ? { ...result.after, [RENUMBERED]: trail } : result.after;
     writeFileSync(REGISTRY, `${JSON.stringify(out, null, 2)}\n`);
   }
@@ -186,4 +188,12 @@ function run() {
 }
 
 // Importing for `allocate`/`report` (the unit tier does) must not allocate.
-if (isCliEntry(import.meta.url)) run();
+if (isCliEntry(import.meta.url)) {
+  try {
+    run();
+  } catch (e) {
+    if (!(e instanceof RegistryError)) throw e;
+    console.error(`spec-ids: ${e.message}`);
+    process.exitCode = 1;
+  }
+}

@@ -321,12 +321,41 @@ export function parseAll(dir = SPEC_DIR, { legend = false } = {}) {
 /** The registry key that holds the renumber trail (RA-2004) rather than a high-water mark. */
 export const RENUMBERED = 'renumbered';
 
-function readRegistryFile(path) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return {};
+/** The id registry exists but is not one (kanon#1801). Its message names the file and says
+ *  to restore it by hand, never to re-run `spec-ids.mjs --apply`, which would write over it. */
+export class RegistryError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = 'RegistryError';
   }
+}
+
+/** THE REGISTRY, READ STRICTLY (kanon#1801). A MISSING file is the empty registry a project
+ *  starts with, so the first `--apply` writes it. Anything else that is not a JSON object, such
+ *  as a merge conflict left in it, is a `RegistryError`: read as `{}`, it lost every high-water
+ *  mark and the renumber trail, and `spec-ids.mjs --apply` then wrote the loss over the file,
+ *  freeing the numbers of deleted clauses for reuse (`K-SPEC-2`). */
+function readRegistryFile(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e)?.code === 'ENOENT') return {};
+    throw e;
+  }
+  const restore = 'Restore it by hand (resolve the conflict, or take it from git) before you run spec-ids.mjs --apply: ' +
+    'the file holds the high-water marks and the renumber trail, and the specs alone cannot rebuild them.';
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    throw new RegistryError(`${path} does not parse as JSON (${/** @type {Error} */ (e).message}). ${restore}`);
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new RegistryError(`${path} is not the id registry, a JSON object of each area's high-water mark. ${restore}`);
+  }
+  return doc;
 }
 
 /** Highest-ever-allocated number per prefix. IDs are never reused, so this is the
