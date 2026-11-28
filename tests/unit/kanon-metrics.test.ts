@@ -156,11 +156,12 @@ const shapePr = (p: Node, n: number) => ({
   closingIssuesReferences: conn(p.closingIssuesReferences.map((i: Node) => shapeIssue(i, n)), Math.min(n, 25), undefined),
 });
 
-type FakeOpts = { prs?: Node[]; remaining?: number; failPage?: number; graphqlError?: boolean; slowDownOnce?: boolean; contents?: Record<string, string> };
+type FakeOpts = { prs?: Node[]; remaining?: number; failPage?: number; graphqlError?: boolean; slowDownOnce?: boolean; filesFail?: { stderr: string; times: number }; contents?: Record<string, string> };
 const fakeGitHub = (opts: FakeOpts = {}) => {
   const prs = opts.prs ?? fixtures();
   const calls: string[][] = [];
   let slowed = false;
+  let filesFailed = 0;
   const gh = async (args: string[]): Promise<Gh> => {
     calls.push(args);
     if (args[1] === 'user') return { status: 0, stdout: 'octo-secret-login\n', stderr: '' };
@@ -190,6 +191,7 @@ const fakeGitHub = (opts: FakeOpts = {}) => {
     }
     const files = /pulls\/(\d+)\/files/.exec(args.join(' '));
     if (files) {
+      if (opts.filesFail && filesFailed < opts.filesFail.times) { filesFailed += 1; return { status: 1, stdout: '', stderr: opts.filesFail.stderr }; }
       const p = prs.find((x) => x.number === Number(files[1])) as Node;
       return { status: 0, stdout: JSON.stringify([p.files.map((f: Node) => ({ filename: f.path, ...(f.changeType === 'RENAMED' ? { previous_filename: 'app/zebra-old.js' } : {}) }))]), stderr: '' };
     }
@@ -453,6 +455,28 @@ describe('kanon metrics dry-run: what it can\'t read is said, never dropped', ()
     const r = await run(dryRun('--dir', dir, '--json'), fakeGitHub({ slowDownOnce: true }));
     expect(r.status).toBe(EXIT.ok);
     expect(r.sleeps).toEqual([30_000]);
+  });
+
+  it("tries the REST read of a PR's renamed files again on a gateway error or a secondary rate limit (kanon#1805)", async () => {
+    for (const stderr of ['gh: HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/pulls/5/files?per_page=100&page=2)', 'gh: You have exceeded a secondary rate limit (HTTP 403)']) {
+      const r = await run(dryRun('--dir', dir, '--json'), fakeGitHub({ filesFail: { stderr, times: 2 } }));
+      expect(r.status).toBe(EXIT.ok);
+      expect(json(r).leftOut).toEqual({ open: 1, release: 0, truncated: 0, unreadable: 0 });
+      expect(r.sleeps).toEqual([30_000, 60_000]);
+      expect(r.calls.filter((c) => c.join(' ').includes('/files?')).length).toBe(3);
+    }
+  });
+
+  it("leaves a PR out as unreadable when its renamed files' REST read still fails after the retries, or fails for good (kanon#1805)", async () => {
+    const lasting = await run(dryRun('--dir', dir, '--json'), fakeGitHub({ filesFail: { stderr: 'gh: HTTP 502: Bad Gateway', times: 99 } }));
+    expect(lasting.status).toBe(EXIT.incomplete);
+    expect(json(lasting).leftOut).toEqual({ open: 1, release: 0, truncated: 0, unreadable: 1 });
+    expect(lasting.sleeps).toEqual([30_000, 60_000, 90_000]);
+    const refused = await run(dryRun('--dir', dir, '--json'), fakeGitHub({ filesFail: { stderr: 'gh: Not Found (HTTP 404)', times: 99 } }));
+    expect(refused.status).toBe(EXIT.incomplete);
+    expect(json(refused).leftOut).toEqual({ open: 1, release: 0, truncated: 0, unreadable: 1 });
+    expect(refused.sleeps).toEqual([]);
+    expect(refused.calls.filter((c) => c.join(' ').includes('/files?')).length).toBe(1);
   });
 
   it('reports SZZ as not run, with null counts, without a checkout, and reads the declarations from GitHub', async () => {
