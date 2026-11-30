@@ -17,7 +17,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DECL, DECL_LIKE, REGISTRY, SPEC_DIR, fencedLines, loadRegistry, parseAll, parseSpec, prefixProblems, specFiles } from './spec-lib.mjs';
+import { DECL, DECL_LIKE, REGISTRY, RegistryError, SPEC_DIR, fencedLines, loadRegistry, parseAll, parseSpec, prefixProblems, specFiles } from './spec-lib.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 
 /** How long a repeated sentence must be before a repeat is evidence of a splice. */
@@ -97,7 +97,15 @@ if (declared.problems.length) return { problems: declared.problems, invariants: 
 const known = new Set(Object.values(declared.prefixes));
 
 const invariants = parseAll(dir);
-const registry = loadRegistry(registryPath);
+// A registry that does not parse is reported alone, too (kanon#1801): read as empty, it made
+// rule 4 call every area missing and send the author to `--apply`, which writes over it.
+let registry;
+try {
+  registry = loadRegistry(registryPath);
+} catch (e) {
+  if (!(e instanceof RegistryError)) throw e;
+  return { problems: [e.message], invariants };
+}
 
 // 1. Every invariant carries an ID.
 for (const i of invariants) {
