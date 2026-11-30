@@ -50,6 +50,24 @@ laneCheck(() => {
       expect(r.status, r.out).toBe(0);
       expect(r.out).toContain('4 lane caller(s) pass');
     });
+    // A mapping is not enough: each value is one repository secret, by name, as a lane caller's
+    // is. `toJSON(secrets)` under any name hands the called workflow every secret, which is
+    // `secrets: inherit` under another name (K-AGENT-47, kanon#1799).
+    it.each([
+      ['every secret, as JSON', '${{ toJSON(secrets) }}'],
+      ['two secrets joined', '${{ secrets.AUTHOR_APP_ID }}${{ secrets.AUTHOR_APP_PRIVATE_KEY }}'],
+      ['a secret read by a computed name', "${{ secrets[format('{0}_APP_ID', 'AUTHOR')] }}"],
+      ['no secret at all', '${{ github.token }}'],
+    ])('refuses a call to the spine that maps a secret to %s (kanon#1799)', (_, value) => {
+      const r = red((t) => t.write('.github/workflows/spine.yml', spineCaller({ 'app-id': value })),
+        /spine\.yml,title=lane-check::the job `spine` calls Kanon's agent-lane workflow and maps `app-id` to `.*`; map each secret it takes to a single repository secret, by name/);
+      expect(r.out.match(/::error/g)).toHaveLength(1);
+    });
+    it('refuses a call to the deploy workflow that maps `toJSON(secrets)` under a name (kanon#1799)', () =>
+      red((t) => t.write('.github/workflows/deploy.yml', stringify({
+        on: { workflow_dispatch: null },
+        jobs: { deploy: { uses: 'yedeya-labs/kanon/.github/workflows/deploy.yml@v1.2.3', with: { environment: 'staging' }, secrets: { KANON_DEPLOY_SECRET: '${{ toJSON(secrets) }}' } } },
+      })), /deploy\.yml,title=lane-check::the job `deploy` calls Kanon's deploy workflow and maps `KANON_DEPLOY_SECRET` to `\$\{\{ toJSON\(secrets\) \}\}`/));
     it('still holds a lane caller\'s `secrets: inherit` to the lane caller rule alone, reported once', () => {
       const r = red((t) => t.edit(TRIAGE, (d) => { job(d).secrets = 'inherit'; }), 'agent-triage.yml,title=lane-check::maps no secrets explicitly');
       expect(r.out).not.toContain("calls Kanon's agent-triage workflow");
@@ -87,6 +105,20 @@ laneCheck(() => {
         t.write(f, docCaller(doc, wf));
         t.edit(f, (d) => { job(d).secrets = 'inherit'; });
       }, new RegExp(`${wf}\\.yml,title=lane-check::the job \`[a-z]+\` calls Kanon's ${wf} workflow with \`secrets: inherit\``));
+    });
+    it.each([
+      ['docs/release.md', 'release'],
+      ['docs/apps.md', 'apps-check'],
+    ])('refuses the %s caller of Kanon\'s %s workflow with a secret mapped to `toJSON(secrets)` (kanon#1799)', (doc, wf) => {
+      red((t) => {
+        const f = `.github/workflows/${wf}.yml`;
+        t.write(f, docCaller(doc, wf));
+        // The release caller maps no secret until a Releaser is added; then it maps its two.
+        t.edit(f, (d) => {
+          const s = (job(d).secrets ??= { RELEASER_APP_ID: '${{ secrets.RELEASER_APP_ID }}' }) as Record<string, string>;
+          s[Object.keys(s)[0]!] = '${{ toJSON(secrets) }}';
+        });
+      }, new RegExp(`${wf}\\.yml,title=lane-check::the job \`[a-z]+\` calls Kanon's ${wf} workflow and maps \`[A-Za-z0-9_-]+\` to \`\\$\\{\\{ toJSON\\(secrets\\) \\}\\}\``));
     });
     it('still pins the release caller to the one version', () =>
       red((t) => t.write('.github/workflows/release.yml', releaseCaller().replace('@v1.2.3', '@v1.2.4')), 'pin v1.2.3,v1.2.4'));
