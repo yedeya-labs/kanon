@@ -5,6 +5,7 @@ import { asOneWorkflow } from './helpers/kanon-lane.js';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 const { redUnreviewed, report } = await import('../../scripts/red-unreviewed.mjs');
+const { openPrs, reviewPrs } = await import('../../scripts/review-recovery.mjs');
 import { ROOT } from './helpers/adopter.js';
 
 /**
@@ -187,5 +188,36 @@ describe('the decision and the wiring', () => {
     expect(wf.permissions.checks).toBe('read');
     expect(wf.permissions.statuses).toBe('read');
     expect(wf.permissions.actions).toBe('read');
+  });
+});
+
+describe('reads EVERY open PR, not the newest 100 (#1804)', () => {
+  // 150 open PRs, listed newest first as GitHub does; only the OLDEST, #1, carries a review
+  // label. `gh pr list` answers with the newest `--limit` of them, and the REST pulls listing
+  // with one page of 100, or all 150 when `--paginate` joins the pages.
+  const TOTAL = 150;
+  const row = (i: number) => ({ number: i, state: 'OPEN', isDraft: false, labels: i === 1 ? [{ name: 'agent:implement' }] : [] });
+  const gh = (args: string[]) => {
+    const at = args.indexOf('--limit');
+    const newest = (n: number) => Array.from({ length: Math.min(n, TOTAL) }, (_, k) => row(TOTAL - k));
+    if (args[0] === 'pr' && args[1] === 'list') return JSON.stringify(newest(at === -1 ? 30 : Number(args[at + 1])));
+    if (args[0] === 'api' && args.some((a) => a.includes('pulls?state=open'))) {
+      return newest(args.includes('--paginate') ? TOTAL : 100).map((r) => JSON.stringify(r)).join('\n') + '\n';
+    }
+    throw new Error(`unexpected gh ${args.join(' ')}`);
+  };
+
+  it('keeps the oldest labelled PR, so "every PR was examined" is true', () => {
+    const all = openPrs('o/r', gh);
+    expect(all).toHaveLength(TOTAL);
+    expect(reviewPrs(all).map((p: { number: number }) => p.number)).toEqual([1]);
+  });
+
+  it('is the listing both review readers use, with no capped `gh pr list` of their own', () => {
+    for (const f of ['scripts/red-unreviewed.mjs', 'scripts/review-recovery.mjs']) {
+      const src = readFileSync(join(ROOT, f), 'utf8');
+      expect(src, f).toMatch(/reviewPrs\(openPrs\(/);
+      expect(src, f).not.toMatch(/'pr', 'list'/);
+    }
   });
 });

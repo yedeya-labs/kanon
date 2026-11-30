@@ -310,10 +310,10 @@ describe('the reads the CLI actually makes', () => {
   const src = readFileSync(join(ROOT, 'scripts/review-recovery.mjs'), 'utf8');
 
   it('does not ask the LIST endpoint for per-PR connections', () => {
-    // The `--json` field list of the one `gh pr list` call, taken as written.
-    const listFields = /'pr', 'list',[\s\S]*?'--json', '([^']+)'/.exec(src)?.[1];
-    expect(listFields, 'no `gh pr list` call found at all').toBeTruthy();
-    expect(listFields, 'the cheap pass asks for scalars only').toBe('number,state,isDraft,labels');
+    // The `--jq` projection of the one open-PR listing (`openPrs`, #1804), taken as written.
+    const listFields = /pulls\?state=open[^\n]*\n\s*'--jq', '([^']+)'/.exec(src)?.[1];
+    expect(listFields, 'no open-PR listing found at all').toBeTruthy();
+    expect(listFields, 'the cheap pass asks for scalars only').toBe('.[] | {number, state: (.state | ascii_upcase), isDraft: .draft, labels: [.labels[] | {name}]}');
     expect(listFields, 'reviews is a connection and blows the node budget').not.toContain('reviews');
     expect(listFields, 'so is commits').not.toContain('commits');
   });
