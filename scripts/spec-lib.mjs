@@ -125,6 +125,20 @@ export function fencedLines(lines) {
   return Object.assign(out, { unclosed: open ? openedAt : -1 });
 }
 
+/**
+ * The index of the line that ends a spec's preamble: its first `## ` heading OUTSIDE a
+ * code fence, or `Infinity` when it has none. A fenced example that shows a section
+ * heading is an example like any other (`fencedLines`); counting it would end the
+ * preamble early and read the legend below it as invariants (kanon#1802).
+ *
+ * @param {string[]} lines the whole file
+ * @param {Set<number>} fenced its `fencedLines`
+ */
+function preambleEnd(lines, fenced) {
+  const firstSection = lines.findIndex((l, i) => !fenced.has(i) && /^## /.test(l));
+  return firstSection < 0 ? Infinity : firstSection;
+}
+
 // ── AREA PREFIXES (RA-2701, Kanon `K-LAYOUT-2`) ─────────────────────────────────
 //
 // Each spec file DECLARES its own area prefix, in its preamble, on a line of its own:
@@ -162,9 +176,8 @@ export const ID_PREFIX_LIKE = /^\s*(?:[-*+>]\s*|\d+[.)]\s*)*(?:\*\*|__|\*|_)?\s*
  * @returns {{prefix: string|null, problems: string[]}}
  */
 export function declaredPrefix(lines, file) {
-  const firstSection = lines.findIndex((l) => /^## /.test(l));
-  const preambleEnds = firstSection < 0 ? Infinity : firstSection;
   const fenced = fencedLines(lines);
+  const preambleEnds = preambleEnd(lines, fenced);
   const problems = [];
   const found = [];
   lines.forEach((l, i) => {
@@ -283,9 +296,8 @@ export const parseSpecText = (file, text) => parseSpecLines(file, text.split('\n
 function parseSpecLines(file, lines) {
   const { prefix, problems } = declaredPrefix(lines, file);
   if (!prefix) throw new Error(problems.join('\n'));
-  const firstSection = lines.findIndex((l) => /^## /.test(l));
-  const preambleEnds = firstSection < 0 ? Infinity : firstSection;
   const fenced = fencedLines(lines);
+  const preambleEnds = preambleEnd(lines, fenced);
   const out = [];
   lines.forEach((text, i) => {
     // An example in a code fence is not a declaration (RA-926) — see `fencedLines`.

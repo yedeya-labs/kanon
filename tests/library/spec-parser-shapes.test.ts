@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { fencedLines, parseAll } from '../../scripts/spec-lib.mjs';
+import { declaredPrefix, fencedLines, parseAll, parseSpecText } from '../../scripts/spec-lib.mjs';
 import { check } from '../../scripts/spec-guard.mjs';
 import { allocate } from '../../scripts/spec-ids.mjs';
 
@@ -108,3 +108,64 @@ describe('a tag inside a code fence is an example, not an invariant (RA-926.2)',
   });
 });
 
+
+/**
+ * kanon#1802 — the preamble ends at the first `## ` heading OUTSIDE a fence. A fenced
+ * example in the preamble that shows a section heading must not end it early: the legend
+ * below that fence would be read as invariants, demanded ids by `spec-guard` rule 1, and
+ * numbered by `spec-ids.mjs --apply` — the legend trap in `spec-lib.mjs`'s header.
+ */
+describe('a `## ` line inside a code fence does not end the preamble (kanon#1802)', () => {
+  const FENCED_PREAMBLE = (afterFence: string, beforeFence = '') => `# L2 Spec — Fixture
+
+${beforeFence}A section looks like this:
+
+\`\`\`markdown
+## Example section
+\`\`\`
+
+${afterFence}
+
+## Behavioral invariants
+
+- \`[STORE-1]\` \`[seed]\` **A real one, so the population is never empty.**
+`;
+  const LEGEND = '- `[seed]` — proposed, not yet confirmed.\n- `[confirmed]` — a human confirmed this.';
+
+  const PREFIX = '**Id prefix:** `STORE`\n\n';
+
+  function fencedFixture(afterFence: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'spec-1802-'));
+    writeFileSync(join(dir, 'storefront.md'), FENCED_PREAMBLE(afterFence, PREFIX));
+    const registryPath = join(dir, '_id-registry.json');
+    writeFileSync(registryPath, JSON.stringify({ STORE: 99 }));
+    return { dir, registryPath };
+  }
+
+  it('the legend below the fence is legend, not invariants', () => {
+    const decls = parseSpecText('storefront.md', FENCED_PREAMBLE(LEGEND, PREFIX));
+    expect(decls.map((d: { legend: boolean; status: string }) => [d.status, d.legend])).toEqual([
+      ['seed', true],
+      ['confirmed', true],
+      ['seed', false],
+    ]);
+  });
+
+  it('the guard asks for no id on it, and the allocator mints none', () => {
+    const { dir, registryPath } = fencedFixture(LEGEND);
+    expect(parseAll(dir).map((i: { id: string }) => i.id)).toEqual(['STORE-1']);
+    expect(check({ dir, registryPath }).problems).toEqual([]);
+    expect(allocate({ dir, registry: { STORE: 99 } }).assigned).toEqual([]);
+  });
+
+  it('an `**Id prefix:**` line after the fence is still in the preamble', () => {
+    const { prefix, problems } = declaredPrefix(FENCED_PREAMBLE('**Id prefix:** `STORE`').split('\n'), 'storefront.md');
+    expect(problems).toEqual([]);
+    expect(prefix).toBe('STORE');
+  });
+
+  it('a tagged non-legend line below the fence is still flagged as parked in the preamble (rule 5)', () => {
+    const { dir, registryPath } = fencedFixture('- `[seed]` **A stray invariant above the first section.**');
+    expect(check({ dir, registryPath }).problems.join('\n')).toMatch(/storefront\.md:11 — a tagged line sits above the first `##` heading/);
+  });
+});
