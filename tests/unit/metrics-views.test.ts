@@ -144,6 +144,30 @@ describe('the secondary measures beside cost (§2.2)', () => {
     expect(s.unpriced).toBe(1);
     expect(s.unpricedModels).toEqual(['claude-haiku-5-5']);
   });
+
+  it('leaves a priced run with no total_cost_usd out of the share, and counts it: unknown, never $0 (kanon#1821)', () => {
+    const at = ago(3);
+    // Opus 5.5: $4 input, $0.20 a cache read: a million reads save $3.80.
+    const uncosted = runRow('implement', { pr: 1, at, fields: { model: 'claude-opus-5-5', cache_read_tokens: 1_000_000 } });
+    const costed = runRow('review', { pr: 1, at, cost: 3.8, fields: { model: 'claude-opus-5-5', cache_read_tokens: 1_000_000 } });
+    const item = itemRow(1, { closed: ago(2), band: 'S' });
+
+    // Only an uncosted run: its savings are known, its share is not. Read as $0 paid, it was 100%.
+    const alone = report([item, uncosted]).secondary.cacheSavings;
+    expect(alone.usd).toBeCloseTo(3.8, 4);
+    expect(alone.runs).toBe(1);
+    expect(alone.withoutCost).toBe(1);
+    expect(alone.share).toBeNull();
+
+    // Beside a costed run, the share is the costed run's alone: $3.80 saved of $7.60, not $7.60 of $11.40.
+    const both = report([item, uncosted, costed]).secondary.cacheSavings;
+    expect(both.usd).toBeCloseTo(7.6, 4);
+    expect(both.runs).toBe(2);
+    expect(both.withoutCost).toBe(1);
+    expect(both.share).toBeCloseTo(0.5, 4);
+    const text = renderReport(report([item, uncosted, costed])).join('\n');
+    expect(text).toMatch(/1 priced runs report no cost, left out of the share/);
+  });
 });
 
 describe('the secondary measures beside yield (§2.3)', () => {
