@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.45.1](https://github.com/yedeya-labs/kanon/compare/candidate-v0.45.0...candidate-v0.45.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-setup:** require the role for a run that mints an App ([#1735](https://github.com/yedeya-labs/kanon/issues/1735)) ([24956f9](https://github.com/yedeya-labs/kanon/commit/24956f93998e3a6571d7282612472660cebec473))
+* **backstop:** never re-add gate-candidate to a declined follow-up ([#1758](https://github.com/yedeya-labs/kanon/issues/1758)) ([2220554](https://github.com/yedeya-labs/kanon/commit/22205549c74f28ff173de642674a6a618a309fb9))
+* **citation-guard:** count a file's lines without its trailing newline ([#1732](https://github.com/yedeya-labs/kanon/issues/1732)) ([43661e9](https://github.com/yedeya-labs/kanon/commit/43661e9d6248a094bd7c63a9392b93a2f5db57e5))
+* **code-audit:** count lines_cited from the report's citations only ([#1759](https://github.com/yedeya-labs/kanon/issues/1759)) ([c6749d0](https://github.com/yedeya-labs/kanon/commit/c6749d09d6fef10eeafa79f074225d0964356892))
+* **deploy:** read a superseded deployment GitHub marked inactive as the previous success ([#1757](https://github.com/yedeya-labs/kanon/issues/1757)) ([31711e6](https://github.com/yedeya-labs/kanon/commit/31711e62925cf4b97d60684cf04003acffdbfff1))
+* **digest:** name the Stakeholder as the gate candidates' decider ([#1736](https://github.com/yedeya-labs/kanon/issues/1736)) ([52bd723](https://github.com/yedeya-labs/kanon/commit/52bd7233babbe6781ffba8ccad537186e1f36fc7))
+* **doctor:** give exit code 2 the status error in the doctor tables ([#1760](https://github.com/yedeya-labs/kanon/issues/1760)) ([5e76ad5](https://github.com/yedeya-labs/kanon/commit/5e76ad5a0476176b6d032df26d193d232c05013a))
+* **doctor:** report two Other App rows that name one App ([#1795](https://github.com/yedeya-labs/kanon/issues/1795)) ([26f67eb](https://github.com/yedeya-labs/kanon/commit/26f67eb403a77e6bdd6f88888f1bfac0bd77298c))
+* **lane-check:** hold each secret a non-lane Kanon call maps to one repository secret ([#1807](https://github.com/yedeya-labs/kanon/issues/1807)) ([7fce04e](https://github.com/yedeya-labs/kanon/commit/7fce04ee4a34ba26a4d6e17631f130ddfaa189b5))
+* **lanes:** drop the fallback model from the verify-acs and runtime-sweep arms ([#1774](https://github.com/yedeya-labs/kanon/issues/1774)) ([d1e62db](https://github.com/yedeya-labs/kanon/commit/d1e62dbd416f102f89e3c41385d2e5ddace63f43))
+* **metrics:** leave a run with no cost out of the cache-savings share ([#1825](https://github.com/yedeya-labs/kanon/issues/1825)) ([61c70b4](https://github.com/yedeya-labs/kanon/commit/61c70b4b9fffdedee90e8be52b853e8eebb3bdae))
+* **metrics:** retry the REST read of a PR's renamed files ([#1812](https://github.com/yedeya-labs/kanon/issues/1812)) ([e97b06a](https://github.com/yedeya-labs/kanon/commit/e97b06aaa109353b12fbb0bbdd6b2bbcf474e8f1))
+* **pr-title:** drop the type table's Deploys column, which no code delivers ([#1775](https://github.com/yedeya-labs/kanon/issues/1775)) ([4e694bf](https://github.com/yedeya-labs/kanon/commit/4e694bf9f70fcb7501e7e194ee6f251a17548e2f))
+* **rulebook:** give K-LAYOUT-10's doctor waiver its `for` items ([#1797](https://github.com/yedeya-labs/kanon/issues/1797)) ([3c5bd4f](https://github.com/yedeya-labs/kanon/commit/3c5bd4ff56c707b8ff6fd1d2691af4293395a8d2))
+* **rulebook:** K-LAYOUT-6 no longer says an agent's commits are authored under its persona ([#1733](https://github.com/yedeya-labs/kanon/issues/1733)) ([31beb4f](https://github.com/yedeya-labs/kanon/commit/31beb4f996ff268dcc5818d24cf06cda1de69466))
+* **rulebook:** name KANON_CHAT_DEPLOY in K-AGENT-47's Enforced-by ([#1796](https://github.com/yedeya-labs/kanon/issues/1796)) ([c36c537](https://github.com/yedeya-labs/kanon/commit/c36c5370d4c45a142a3d0cd5a50f949ab0514b65))
+* **spec-ids:** read every open PR's claims, not the newest 200 ([#1791](https://github.com/yedeya-labs/kanon/issues/1791)) ([7460877](https://github.com/yedeya-labs/kanon/commit/7460877b0b43e0e45d527c1d98daa709827a8f3a))
+* **spec-ids:** read every test-convention language in the reference corpus ([#1811](https://github.com/yedeya-labs/kanon/issues/1811)) ([ebf3fdc](https://github.com/yedeya-labs/kanon/commit/ebf3fdc6f1e64ed8710f82c87a89d9e2521d7758))
+* **spec-ids:** stop on an unparseable id registry instead of reading it as empty ([#1808](https://github.com/yedeya-labs/kanon/issues/1808)) ([eafc54e](https://github.com/yedeya-labs/kanon/commit/eafc54ea09f779eca4d3e93026f9f175c1fc1bd9))
+* **spec-lib:** end a spec's preamble at its first ## heading outside a fence ([#1809](https://github.com/yedeya-labs/kanon/issues/1809)) ([6e3e5bf](https://github.com/yedeya-labs/kanon/commit/6e3e5bf3c864049a6a8c9d3f1597c8340ab1fa27))
+* **spec:** read .jsx, .cjs, .mts and .cts suffixed files as tests ([#1734](https://github.com/yedeya-labs/kanon/issues/1734)) ([cb77bde](https://github.com/yedeya-labs/kanon/commit/cb77bde54ec8115bd223e74d17a0a64c654cfc5d))
+* **sweep:** hold an issue whose run a reply to a bail restarted ([#1731](https://github.com/yedeya-labs/kanon/issues/1731)) ([656833b](https://github.com/yedeya-labs/kanon/commit/656833bbe2741113b0a0c944e441f65c732cd4dd))
+* **tests:** hold every script a no-install job runs to Node's built-ins ([#1777](https://github.com/yedeya-labs/kanon/issues/1777)) ([e0de74b](https://github.com/yedeya-labs/kanon/commit/e0de74b2594ffc8a2d34835266adb4fb6cfc15b8))
+
+
+### Documentation
+
+* **metrics:** refresh the public metrics page ([#1712](https://github.com/yedeya-labs/kanon/issues/1712)) ([2597f8d](https://github.com/yedeya-labs/kanon/commit/2597f8dc94694856a7089beb255f5b5c4c242167))
+* **qa-store:** name the deploy lane's id-token holders ([#1776](https://github.com/yedeya-labs/kanon/issues/1776)) ([1794ed6](https://github.com/yedeya-labs/kanon/commit/1794ed698666954d9ef2f816dd55f3cbbb1b9181))
+
+
+### CI
+
+* **deps:** Bump anthropics/claude-code-action from 1.0.267 to 1.0.269 in /actions/agent-run in the github-actions group across 1 directory ([#1711](https://github.com/yedeya-labs/kanon/issues/1711)) ([3e3dc82](https://github.com/yedeya-labs/kanon/commit/3e3dc8238c6292bf2bb5b32e478677571a1716fd))
+* **deps:** run Kanon on candidate v0.45.0 ([#1739](https://github.com/yedeya-labs/kanon/issues/1739)) ([2a87d89](https://github.com/yedeya-labs/kanon/commit/2a87d89f5170467df13cc3ab5ab2e45b94f85ad2))
+
 ## [0.45.0](https://github.com/yedeya-labs/kanon/compare/candidate-v0.44.0...candidate-v0.45.0) (2026-11-09)
 
 
