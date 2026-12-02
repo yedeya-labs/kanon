@@ -109,6 +109,9 @@ const ZERO_TIME = '0001-01-01T00:00:00Z';
 /** The gate rules that skip a pull request as not the Implementer's (`[STAT-14]`). */
 const NOT_THE_IMPLEMENTERS = new Set(['not-the-implementer', 'not-implementer-label']);
 
+/** The gate rules that skip a pull request for its state, before it asks whose it is (kanon#1823). */
+const STATE_SKIPS = new Set(['draft', 'not-open']);
+
 /** An escalation pattern nothing matches: the gate's verdict with the declared paths lifted. */
 const NO_PATHS = [/** @type {const} */ ([/(?!)/, 'no declared path'])];
 
@@ -493,8 +496,15 @@ export async function readinessOf(number, { reader, repo, now, context }) {
   const closes = cited.map((/** @type {any} */ c) => ({ number: c.number, acs: c.acs.map((/** @type {any} */ a) => ({ ...a, clause: spec.clauses.get(a.id)?.status ?? null })) }));
 
   const decisions = await decisionsOf(changed, { reader, repo, head: pr.headSha, files });
-  const readiness = heldByAsk(NOT_THE_IMPLEMENTERS.has(verdict.rule) && verdict.action === 'skip'
-    ? personsReadiness(pr, parts, decisions, reviewer)
+  // WHOSE IT IS, BEFORE WHAT STATE IT IS IN (kanon#1823). The gate skips a draft or a closed pull
+  // request before it asks whose it is, so a person's would read as the Implementer's draft. Asked
+  // again with the state lifted, the gate says whose; a person's is then read for the person's
+  // conditions, with its state named first among what it lacks.
+  const state = verdict.action === 'skip' && STATE_SKIPS.has(verdict.rule) ? verdict.rule : null;
+  const whose = state ? mergeVerdict({ ...pr, state: 'OPEN', isDraft: false }, gate) : verdict;
+  const persons = whose.action === 'skip' && NOT_THE_IMPLEMENTERS.has(whose.rule);
+  const readiness = heldByAsk(persons
+    ? personsReadiness(pr, parts, decisions, reviewer, state)
     : implementersReadiness(pr, verdict, gate, logins.merger), ask);
 
   /** @param {any[]} cs */
@@ -567,15 +577,22 @@ function heldByAsk(readiness, ask) {
  * ready only when the gate's check partition finds a relevant check and none pending, cancelled
  * or failed, GitHub doesn't report it conflicting (`conflictState`, so a mergeability GitHub is
  * still computing doesn't hold it), the review-recovery lane reads an approval on its head, and,
- * for a brief, the brief guard finds no open decision. Nothing else is asked of it.
+ * for a brief, the brief guard finds no open decision. Nothing else is asked of it but its state:
+ * a draft or a closed one, which the gate skips for that before it asks whose it is, lacks the
+ * gate's rule for it first (kanon#1823).
  * @param {any} pr @param {ReturnType<typeof checkPartition>} parts
  * @param {Array<{ n: number }> | null} decisions @param {string} reviewer
+ * @param {string | null} [state] the gate's `draft` or `not-open` rule, when it skipped the pull request for one
  */
-function personsReadiness(pr, parts, decisions, reviewer) {
+function personsReadiness(pr, parts, decisions, reviewer, state = null) {
   /** @type {string[]} */
   const lacks = [];
   /** @type {string[]} */
   const why = [];
+  if (state) {
+    lacks.push(state);
+    why.push(state === 'draft' ? 'it is a draft' : `it is ${String(pr.state).toLowerCase()}`);
+  }
   if (!parts.relevant.length) {
     lacks.push('checks');
     why.push('no check has run on its head');
