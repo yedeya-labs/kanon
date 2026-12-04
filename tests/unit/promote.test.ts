@@ -10,6 +10,7 @@ import {
 } from '../../scripts/promote.mjs';
 import { VERDICT_TITLE as RED_TEST_VERDICT_TITLE, verdictCommand } from '../../scripts/red-test.mjs';
 import { DEFAULT_MILESTONE, PIPELINE_MILESTONE } from '../../scripts/issue-triage-defaults.mjs';
+import { TAXONOMY, forgetLiveLabels } from '../../scripts/lib/labels.mjs';
 
 /**
  * Plan 0009 §2, §3 and §7, step S5: the promotion, on fixtures of GitHub's answers. A candidate is
@@ -431,16 +432,45 @@ describe('a held promotion reaches the Owner (#1441)', () => {
     [`repos/${REPO}/pulls/110`]: { number: 110, merged_by: { login: 'owner' } },
     [page(`repos/${REPO}/milestones?state=open`)]: [{ number: 3, title: PIPELINE_MILESTONE }, { number: 4, title: DEFAULT_MILESTONE }],
   };
-  const notified = (soak: number, { over = {}, env = {}, applied = '', open, intake }: { over?: Record<string, Route>; env?: Record<string, string>; applied?: string; open?: { number: number; body: string; title?: string; author?: string }; intake?: Intake } = {}) => {
+  afterEach(() => forgetLiveLabels());
+  /** The repository's labels, for the create-before-apply (#1836): each `gh` call, and the order of creates and writes. */
+  const labelled = (labels: string[], order: string[]) => {
+    const held = new Set(labels);
+    const calls: string[][] = [];
+    const run = (args: string[]): string => {
+      calls.push(args);
+      if (args[0] === 'label' && args[1] === 'list') return JSON.stringify([...held].map((name) => ({ name })));
+      if (args[0] === 'label' && args[1] === 'create') {
+        held.add(args[2] ?? '');
+        order.push(`create ${args[2]}`);
+      }
+      return '';
+    };
+    return { run, calls };
+  };
+  const notified = (soak: number, { over = {}, env = {}, applied = '', open, intake, labels = [HELD_LABEL] }: { over?: Record<string, Route>; env?: Record<string, string>; applied?: string; open?: { number: number; body: string; title?: string; author?: string }; intake?: Intake; labels?: string[] } = {}) => {
     const issues = open ? {
       [page(`repos/${REPO}/issues?state=open&creator=${encodeURIComponent(HELD_AUTHOR)}`)]: [{ number: open.number, title: open.title ?? heldTitle(CANDIDATE), body: open.body, user: { login: open.author ?? HELD_AUTHOR } }],
       [page(`repos/${REPO}/issues/${open.number}/comments`)]: [],
     } : {};
     const { outcome, now } = run(soak, { over: { ...over, ...issues }, env, ...(intake ? { intake } : {}) });
     const gh = github(now, { ...over, ...owner, ...issues });
-    const done = notify(outcome, { api: gh.api, repo: REPO, applied, runUrl: 'https://github.com/yedeya-labs/kanon/actions/runs/9' });
-    return { outcome, writes: gh.writes, done };
+    const order: string[] = [];
+    const repo = labelled(labels, order);
+    const api: typeof gh.api = (path, opts) => {
+      if (opts?.method === 'POST') order.push(`POST ${path}`);
+      return gh.api(path, opts);
+    };
+    const done = notify(outcome, { api, gh: repo.run, repo: REPO, applied, runUrl: 'https://github.com/yedeya-labs/kanon/actions/runs/9' });
+    return { outcome, writes: gh.writes, done, order, calls: repo.calls };
   };
+
+  it(`creates ${HELD_LABEL} from the taxonomy before it opens the held issue, in a repository that lacks it (#1836; MUTATION: dropping the ensureLabels call turns this red)`, () => {
+    const { order, calls } = notified(4 * DAY, { over: red, labels: [] });
+    expect(order).toEqual([`create ${HELD_LABEL}`, `POST repos/${REPO}/issues`]);
+    const t = TAXONOMY.find((l) => l.name === HELD_LABEL);
+    expect(calls).toContainEqual(['label', 'create', HELD_LABEL, '--repo', REPO, '--color', t?.color, '--description', t?.description]);
+  });
 
   it('opens one issue past the soak, assigned to whoever merged the pin pull request, on the pipeline bucket, with each gate and how to explain a red (MUTATION: no assignee turns this red)', () => {
     const { writes } = notified(4 * DAY, { over: red });

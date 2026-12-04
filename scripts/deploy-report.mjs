@@ -39,11 +39,13 @@
 //      GITHUB_OUTPUT  `issue=<number>` when a failure filed or commented on the environment's
 //                     issue, else `issue=`: the `announce` job links it (plan 0011 N9)
 
+import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { ghApi, splitEnvironments } from './deploy-gate.mjs';
 import { classifyEnvironment, classifyRelease } from './deploy-row.mjs';
 import { plan } from './issue-triage-defaults.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
+import { ensureLabels } from './lib/labels.mjs';
 import { ROLES } from './lib/deploy-declaration.mjs';
 import { openMilestoneNumber } from './lib/milestones.mjs';
 
@@ -117,12 +119,16 @@ export function failureText(r) {
   return `The deploy of release \`${r.release || 'unknown'}\` to \`${r.environment}\` (${r.role}, environment ${r.position}) ${WHAT[r.outcome] ?? r.outcome}${where}${code}.\n\nRun: ${r.runUrl}`;
 }
 
+/** One `gh` invocation, with the step's token. @param {string[]} args */
+const ghRun = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
 /**
  * Files, comments on, or closes the environment's issue. Returns what it did.
- * @param {Report & { repo: string, api?: import('./deploy-gate.mjs').Api }} r
+ * @param {Report & { repo: string, api?: import('./deploy-gate.mjs').Api, gh?: (args: string[]) => string }} r
+ *   `gh` runs one `gh` invocation, for the labels a filing creates first
  * @returns {{ action: 'filed' | 'commented' | 'closed' | 'none', number?: number }}
  */
-export function report({ repo, api = ghApi, ...r }) {
+export function report({ repo, api = ghApi, gh = ghRun, ...r }) {
   const tag = r.release || 'unknown';
   /** Comments on an open issue and closes it. @param {{ number: number }} issue @param {string} why */
   const close = (issue, why) => {
@@ -157,6 +163,9 @@ export function report({ repo, api = ghApi, ...r }) {
     ? `The deploy lane files one smoke issue per environment (plan 0013 §7.2), comments on it at each later failed smoke check, and closes it at the next deploy to \`${r.environment}\` whose smoke check passes. It holds no log line: read the run.`
     : `The deploy lane files one issue per environment (plan 0010 §8), comments on it at each later failure, and closes it at the next successful deploy to \`${r.environment}\`. It holds no log line: read the run.`;
   const routed = plan(['bug', severity(r.role)], { subject: 'product' });
+  // Create-before-apply (`K-WORK-12`, #1836): the REST create would make a missing label itself,
+  // with none of the taxonomy's colour or description. A failed read or create only warns.
+  ensureLabels(routed.labels, { repo, run: gh });
   const milestone = openMilestoneNumber(api, repo, routed.milestone);
   const created = api(`repos/${repo}/issues`, {
     method: 'POST',

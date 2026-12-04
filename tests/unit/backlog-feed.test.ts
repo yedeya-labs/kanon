@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
   FEED_MARKER, feedComment, feedMilestones, feedValve, handledBefore, ineligibility, renderFeedSummary, run, selectFeed,
 } from '../../scripts/backlog-feed.mjs';
 import { agentLogin, sweepLogin } from '../../scripts/dispatch-sweep.mjs';
 import { parkedRead } from '../../scripts/lead-reconcile.mjs';
+import { TAXONOMY, forgetLiveLabels } from '../../scripts/lib/labels.mjs';
 
 const AGENT_LOGIN = agentLogin();
 const SWEEP_LOGIN = sweepLogin();
@@ -238,12 +239,19 @@ describe('parkedRead (shared with the reconciler)', () => {
 });
 
 describe('run', () => {
-  type Fake = { implement?: Item[]; followUps?: Item[]; comments?: Record<number, { body: string; login?: string; at?: string }[]>; prs?: Record<number, number[]>; failLabel?: boolean; listFails?: boolean };
+  afterEach(() => forgetLiveLabels());
+  type Fake = { implement?: Item[]; followUps?: Item[]; comments?: Record<number, { body: string; login?: string; at?: string }[]>; prs?: Record<number, number[]>; failLabel?: boolean; listFails?: boolean; labels?: string[] };
   const fake = (f: Fake = {}) => {
     const calls: string[][] = [];
+    const held = new Set(f.labels ?? ['agent:implement']);
     const gh = (args: string[], input?: string): string => {
       calls.push(args);
       const a = args.join(' ');
+      if (args[0] === 'label' && args[1] === 'list') return JSON.stringify([...held].map((name) => ({ name })));
+      if (args[0] === 'label' && args[1] === 'create') {
+        held.add(args[2] ?? '');
+        return '';
+      }
       // The linked-PR read goes through `ghReader`: a GraphQL query on standard input, named by
       // its operation, answered as `{ data }`.
       if (args.join(' ') === 'api graphql --input -') {
@@ -303,6 +311,16 @@ describe('run', () => {
     expect(w[0]!.join(' ')).toContain('labels[]=agent:implement');
     expect(w[1]!.join(' ')).toContain('repos/o/r/issues/20/comments');
     expect(w[1]!.join(' ')).toContain(FEED_MARKER);
+  });
+
+  it("creates agent:implement from the taxonomy before it adds it, in a repository that lacks it (#1836; MUTATION: dropping the ensureLabels call turns this red)", async () => {
+    const f = fake({ followUps: [medium], labels: [] });
+    const r = await run({ repo: 'o/r', apply: true, gh: f.gh, env: env('1'), summary: () => {} });
+    expect(r.fed).toEqual([20]);
+    const t = TAXONOMY.find((l) => l.name === 'agent:implement');
+    const create = f.calls.findIndex((c) => c[0] === 'label' && c[1] === 'create');
+    expect(f.calls[create]).toEqual(['label', 'create', 'agent:implement', '--repo', 'o/r', '--color', t?.color, '--description', t?.description]);
+    expect(create).toBeLessThan(f.calls.findIndex((c) => c.join(' ').includes('labels[]=agent:implement')));
   });
 
   it('without apply, writes nothing (a manual dispatch is a dry run)', async () => {

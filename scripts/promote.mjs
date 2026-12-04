@@ -106,6 +106,7 @@ import { fileURLToPath } from 'node:url';
 // `planFiling`: `plan` is the promotion's own word here, for what `check` writes and `apply` reads.
 import { plan as planFiling } from './issue-triage-defaults.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
+import { ensureLabels } from './lib/labels.mjs';
 import { openMilestoneNumber } from './lib/milestones.mjs';
 import { trustedSearchSync } from './lib/search.mjs';
 import { introducedBy, revertsOf } from './metrics/detectors.mjs';
@@ -361,6 +362,9 @@ export const ghApi = (path, { method = 'GET', body, raw = false } = {}) => {
     throw new ApiError(`${path}: ${text}`, status ? Number(status) : null);
   }
 };
+
+/** One `gh` invocation, with the step's token. @param {string[]} args */
+const ghRun = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 /** @param {unknown} e */
 const notFound = (e) => e instanceof ApiError && e.status === 404;
@@ -1133,10 +1137,11 @@ function heldBody(o, ids, repo, runUrl) {
  * past its soak that a gate holds gets one issue, assigned to whoever merged its pin pull request;
  * later runs rewrite its body and comment only when the gates holding it change. It closes once
  * the candidate is promoted (`applied` is the apply step's outcome), promoted already or superseded.
- * @param {Outcome} o @param {{ api?: Api, repo: string, applied?: string, runUrl?: string }} deps
+ * @param {Outcome} o @param {{ api?: Api, gh?: (args: string[]) => string, repo: string, applied?: string, runUrl?: string }} deps
+ *   `gh` runs one `gh` invocation, for the label the held issue's filing creates first
  * @returns {string[]} what it did, a line each
  */
-export function notify(o, { api = ghApi, repo, applied = '', runUrl = '' }) {
+export function notify(o, { api = ghApi, gh = ghRun, repo, applied = '', runUrl = '' }) {
   /** @type {string[]} */
   const done = [];
   if (!o.candidate) return done;
@@ -1174,6 +1179,9 @@ export function notify(o, { api = ghApi, repo, applied = '', runUrl = '' }) {
       assignees = [];
     }
     const routed = planFiling([HELD_LABEL], { subject: 'pipeline' });
+    // Create-before-apply (`K-WORK-12`, #1836): the REST create would make a missing label itself,
+    // with none of the taxonomy's colour or description. A failed read or create only warns.
+    ensureLabels(routed.labels, { repo, run: gh });
     const milestone = openMilestoneNumber(api, repo, routed.milestone);
     const created = api(`repos/${repo}/issues`, { method: 'POST', body: { title: heldTitle(o.candidate), body, labels: routed.labels, assignees, ...(milestone ? { milestone } : {}) } });
     done.push(`Opened #${created?.number ?? '?'}, ${heldTitle(o.candidate)}${assignees.length ? `, assigned to @${assignees[0]}` : ''}`);
