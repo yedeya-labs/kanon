@@ -19,4 +19,4 @@ Check the one invariant you are given against the running code, and report what 
 
 ## Code-reading mode
 
-Read the areas the code audit names, in order, for what each says to look for (`K-LAYOUT-17`). Report what you read and what you found (`K-AGENT-11`), and file only on an objective signal (`K-AGENT-9`).
+Read the areas the code audit names, in order, for what each says to look for (`K-LAYOUT-17`). Report what you read and what you found (`K-AGENT-11`), and file only on an objective signal (`K-AGENT-9`). File each finding through the filing skill, as the lane's prompt says; this section names no milestone (`K-WORK-8`).

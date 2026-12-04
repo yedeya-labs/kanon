@@ -55,9 +55,10 @@ const routingRestated =(text: string, { allowGateCandidate = false } = {}): stri
  * when the file held here is Kanon's baseline, which `agent-setup` copies to that path in a
  * project that keeps no playbook of its own (`K-LAYOUT-17`).
  *
- * The Reviewer and merge-reconcile read the same section, the Reviewer playbook's "Capturing
- * follow-ups" (merge-reconcile through an excerpt cut from it), so each lists both copies of it:
- * Kanon's own, and the baseline a project without one is given.
+ * A section held in one copy is held in the other wherever that copy has it: Kanon's own, and the
+ * baseline a project without one is given. The code audit's "Code-reading mode" is in both; the
+ * Reviewer and merge-reconcile read the same section, the Reviewer playbook's "Capturing
+ * follow-ups" (merge-reconcile through an excerpt cut from it), so each lists both copies of it.
  */
 type Playbook = { path: string; section: string; readAs?: string };
 const REVIEWER_PLAYBOOKS: Playbook[] = [
@@ -74,7 +75,14 @@ const MOVED: Array<{ lane: string; workflow: string; job: string; playbooks?: Pl
     lane: 'code-audit',
     workflow: '.github/workflows/agent-code-audit.yml',
     job: 'audit',
-    playbooks: [{ path: 'docs/qa/explorer-playbook.md', section: 'Code-reading mode' }],
+    playbooks: [
+      { path: 'docs/qa/explorer-playbook.md', section: 'Code-reading mode' },
+      {
+        path: 'rulebook/templates/playbooks/explorer-playbook.md',
+        section: 'Code-reading mode',
+        readAs: 'docs/qa/explorer-playbook.md',
+      },
+    ],
   },
   {
     lane: 'verify-acs',
@@ -192,6 +200,24 @@ describe('each filer moved onto the skill files through it, and restates no rout
       });
     }
   }
+
+  // `K-WORK-8` holds each section "in Kanon's own playbook and in the baseline" (kanon#1839): a
+  // section a lane's prompt reads in one copy is held in the other copy too, when that copy has it.
+  it('holds each playbook section in both copies wherever both have it', () => {
+    const BASELINE = 'rulebook/templates/playbooks/';
+    const OWN = 'docs/qa/';
+    const unheld: string[] = [];
+    for (const { lane, playbooks = [] } of MOVED) {
+      for (const { path, section } of playbooks) {
+        const twin = path.startsWith(BASELINE) ? OWN + path.slice(BASELINE.length) : BASELINE + path.slice(OWN.length);
+        let text: string;
+        try { text = read(twin); } catch { continue; }
+        if (sectionOf(text, section) === '') continue;
+        if (!playbooks.some((p) => p.path === twin && p.section === section)) unheld.push(`${lane}: "${section}" in ${twin}`);
+      }
+    }
+    expect(unheld).toEqual([]);
+  });
 
   // The code audit files product bugs and pipeline bugs alike, so its prompt says how to tell
   // them apart, by what the cited code is and never by who found it (`K-WORK-4`).
