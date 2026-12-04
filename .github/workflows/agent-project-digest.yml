@@ -286,6 +286,8 @@ jobs:
           # (RA-1473). `Read` reads the briefs, `Bash` runs `gh` for the member issues and
           # their comments, and `Write` produces `narrative.txt`, which is the step's only
           # output. `tests/unit/digest-lanes.test.ts` holds it.
+          # NO FALLBACK MODEL, DELIBERATELY (K-AGENT-37, K-OBS-15, kanon#1838): nothing checks
+          # the narrative, so the rule allows it none. The same test holds it and the finish copy.
           claude_args: |
             --model claude-sonnet-5
             --effort high

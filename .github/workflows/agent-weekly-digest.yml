@@ -291,6 +291,9 @@ jobs:
 
             Write ONLY those sentences to narrative.txt. No heading, no preamble,
             no markdown formatting, no sign-off.
+          # NO FALLBACK MODEL, DELIBERATELY (K-AGENT-37, K-OBS-15, kanon#1838): nothing checks
+          # the narrative, so the rule allows it none. `tests/unit/digest-lanes.test.ts` holds it
+          # and the finish block's copy.
           claude_args: |
             --model claude-haiku-4-5
             --max-turns 15
