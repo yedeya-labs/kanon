@@ -252,6 +252,8 @@ describe('sendFromEnv: the lane\'s run, from the filing job\'s environment', () 
     expect(sendFromEnv({ APP_NAME_HASHES: 'not-a-hash' }).nameHashes).toBeNull();
     expect(sendFromEnv({ TAG: 'nonsense' }).tag).toBe('run');
     expect(sendFromEnv({ KANON_WORKFLOW_REF: 'x/y/.github/workflows/a.yml@refs/heads/main', KANON_WORKFLOW_SHA: 'a'.repeat(40) }).kanonVersion).toBe('dev');
+    // kanon#1830: a candidate tag is its release, as on the run row.
+    expect(sendFromEnv({ KANON_WORKFLOW_REF: 'yedeya-labs/kanon/.github/workflows/agent-overseer.yml@refs/tags/candidate-v0.45.0', KANON_WORKFLOW_SHA: 'a'.repeat(40) }).kanonVersion).toBe('0.45.0');
   });
 
   it('names the artifact by reporter, run and attempt, with the collector\'s own constants', () => {
