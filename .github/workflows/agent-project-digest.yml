@@ -291,7 +291,6 @@ jobs:
             --effort high
             --max-turns 20
             --max-budget-usd 10
-            --fallback-model claude-opus-5-5
             --allowedTools Read,Bash,Glob,Grep,Write
             --exclude-dynamic-system-prompt-sections
 
@@ -318,7 +317,6 @@ jobs:
             --effort high
             --max-turns 20
             --max-budget-usd 10
-            --fallback-model claude-opus-5-5
             --allowedTools Read,Bash,Glob,Grep,Write
             --exclude-dynamic-system-prompt-sections
           # The version-2 telemetry row (plan 0002 §2.6, its decision 9: the digests record

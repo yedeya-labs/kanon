@@ -295,7 +295,6 @@ jobs:
             --model claude-haiku-4-5
             --max-turns 15
             --max-budget-usd 10
-            --fallback-model claude-sonnet-5
             --allowedTools Read,Bash,Glob,Grep,Write
             --exclude-dynamic-system-prompt-sections
 
@@ -320,7 +319,6 @@ jobs:
             --model claude-haiku-4-5
             --max-turns 15
             --max-budget-usd 10
-            --fallback-model claude-sonnet-5
             --allowedTools Read,Bash,Glob,Grep,Write
             --exclude-dynamic-system-prompt-sections
           # The version-2 telemetry row (plan 0002 §2.6, its decision 9: the digests record
