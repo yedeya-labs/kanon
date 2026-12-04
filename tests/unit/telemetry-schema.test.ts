@@ -48,6 +48,7 @@ import {
   timedOut,
   transcriptCounts,
 } from '../../actions/agent-telemetry/agent-telemetry.mjs';
+import { pinOf } from '../../scripts/telemetry-work-items.mjs';
 import { classifyResult, parseObjects } from '../../actions/agent-classify/classify-agent-result.mjs';
 import { ESCALATION_CATEGORIES as FILE_CATEGORIES } from '../../scripts/lib/escalation-paths.mjs';
 import { KINDS as MESSAGE_KINDS } from '../../scripts/lib/notify-contract.mjs';
@@ -471,6 +472,22 @@ describe('fault attribution (plan 0002 §2.6)', () => {
     expect(kanonVersion('main', LANE_JOB, SHA)).toBe('dev');
     expect(kanonVersion('', LANE_JOB, '')).toBe('dev');
     expect(kanonVersion(SHA, LANE_JOB, '')).toBe('dev');
+  });
+  // kanon#1830: a candidate, `candidate-vX.Y.Z` (plan 0009), is the same code as its stable
+  // release, so its rows carry `X.Y.Z`, as the work-item collector's `pinOf` gives for it.
+  it('reads a candidate tag as its release, from the action ref or the job\'s workflow', () => {
+    const CANDIDATE_JOB = 'yedeya-labs/kanon/.github/workflows/review-agent-job.yml@refs/tags/candidate-v0.45.0';
+    expect(kanonVersion(SHA, CANDIDATE_JOB, SHA)).toBe('0.45.0');
+    expect(kanonVersion('candidate-v0.45.0')).toBe('0.45.0');
+    expect(kanonVersion(SHA, CANDIDATE_JOB, SHA)).toBe(pinOf('uses: yedeya-labs/kanon/.github/workflows/telemetry-collect.yml@candidate-v0.45.0'));
+    // Still dev: a branch, a SHA pin, a workflow at another commit, an empty ref, and a near miss.
+    expect(kanonVersion(SHA, 'yedeya-labs/kanon/.github/workflows/review-agent-job.yml@refs/heads/candidate-v0.45.0', SHA)).toBe('dev');
+    expect(kanonVersion(SHA, `yedeya-labs/kanon/.github/workflows/review-agent-job.yml@${SHA}`, SHA)).toBe('dev');
+    expect(kanonVersion(SHA, CANDIDATE_JOB, 'ef04d1a95c3d1b9f0e1c5f6a7b8c9d0e1f2a3b4c')).toBe('dev');
+    expect(kanonVersion('', CANDIDATE_JOB, '')).toBe('dev');
+    expect(kanonVersion('candidate-0.45.0')).toBe('dev');
+    expect(kanonVersion('xcandidate-v0.45.0')).toBe('dev');
+    expect(kanonVersion('candidate-v0.45.0-rc.1')).toBe('dev');
   });
   it('writes the release a $/ lane pins into the row, and dev from a dev checkout', () => {
     const row = (ref: string) => both('tests/fixtures/agent-blocks/finished.json', {

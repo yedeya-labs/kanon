@@ -785,10 +785,14 @@ function collect(args, env) {
  * the job, so the workflow's tag is the action's release. An adopter's own workflow, run at the
  * adopter's own tag, has the adopter's commit there, never the one the action came from.
  *
+ * A CANDIDATE IS ITS RELEASE. `candidate-vX.Y.Z` (plan 0009) is the same code as `vX.Y.Z`, so
+ * either gives `X.Y.Z`, as the work-item collector's `pinOf` does (kanon#1830). A candidate's
+ * soak is meant to catch its regressions, and its rows say `dev` if this refuses it.
+ *
  * Anything else is `dev`: a branch, a pull request, a SHA pin, an empty ref.
  */
 export function kanonVersion(ref, workflowRef = "", workflowSha = "") {
-  const release = (text) => /^v?(\d+\.\d+\.\d+)$/.exec(String(text ?? "").trim())?.[1];
+  const release = (text) => /^(?:candidate-v|v)?(\d+\.\d+\.\d+)$/.exec(String(text ?? "").trim())?.[1];
   const direct = release(ref);
   if (direct) return direct;
   const sha = String(ref ?? "").trim();

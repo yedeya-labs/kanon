@@ -746,6 +746,15 @@ describe("deploy-row.mjs: one environment's row (plan 0010 §8, §10)", () => {
     }
   });
 
+  it('records a candidate tag as its release (kanon#1830)', () => {
+    const r = environmentRow(
+      { ...RUN, KANON_WORKFLOW_REF: 'yedeya-labs/kanon/.github/workflows/deploy.yml@refs/tags/candidate-v0.45.0', NEEDS: JSON.stringify({ declare: declared(), deploy: { result: 'cancelled', outputs: {} } }), ENVIRONMENT: 'staging', POSITION: '1' },
+      { now: new Date('2026-10-14T12:00:00Z'), api: (p: string) => (p.endsWith('/approvals') ? [] : { run_started_at: T(0) }) },
+    );
+    expect(r).toMatchObject({ row_kind: 'deploy', kanon_version: '0.45.0' });
+    expect(validate(r)).toEqual({ ok: true });
+  });
+
   it("fails at `build` when the job's download or digest check failed, before any hook, and carries the build's time (plan 0010 D5)", () => {
     const failed = row({ result: 'failure', outputs: { 'started-at': T(10), 'build-failed': 'true', 'deploy-outcome': '', 'smoke-outcome': '' } });
     expect(failed).toMatchObject({ outcome: 'failed', failed_stage: 'build' });
