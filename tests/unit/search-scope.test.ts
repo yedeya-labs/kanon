@@ -8,8 +8,9 @@ import { describe, expect, it } from 'vitest';
  * that way reads high (the reference adopter's read 44 for 38 issues).
  *
  * WHAT SENDS AN UNSCOPED SEARCH, measured with `GH_DEBUG=api` on gh 2.x (2026-10-21):
- *   - the REST endpoint `search/issues`, and GraphQL's `search(type: ISSUE)`, which both return
- *     issues and pull requests alike. Their query must say `is:issue` or `is:pr` (or `type:`).
+ *   - the REST endpoint `search/issues`, and GraphQL's `search(type: ISSUE)` (or `ISSUE_ADVANCED`,
+ *     `ISSUE_SEMANTIC`, `ISSUE_HYBRID`), which return issues and pull requests alike. Their query
+ *     must say `is:issue` or `is:pr` (or `type:`).
  *   - `gh search issues` appends `type:issue` itself, unless it is given `--include-prs`.
  *   - `gh issue list --search` appends `type:issue`, and `gh pr list --search` `type:pr`, so
  *     neither can count the other kind, and this test doesn't read them.
@@ -26,7 +27,9 @@ import { describe, expect, it } from 'vitest';
 const SCOPE = /\b(?:is|type):(?:issue|pr|pull-request)\b/;
 const QUALIFIER = /(?:^|[\s"'`(=])-?(?:is|in|label|milestone|created|closed|merged|linked|repo|state|author|type|no):\S/;
 const STARTS_AS_QUERY = /^-?(?:is|in|label|milestone|created|closed|merged|linked|repo|state|author|type|no):\S/;
-const RAW = /search\/issues|\bsearch\s*\([^)]*\btype:\s*ISSUE\b/;
+/** GraphQL's issue searches are every `SearchType` that starts `ISSUE` (introspected 2026-12-04,
+ *  kanon#1835): `\bISSUE\b` alone stops at the underscore of `ISSUE_ADVANCED`. */
+const RAW = /search\/issues|\bsearch\s*\([^)]*\btype:\s*ISSUE(?:_ADVANCED|_SEMANTIC|_HYBRID)?\b/;
 const GH_SEARCH_ISSUES = /\bgh search issues\b|'search',\s*'issues'/;
 const WAIVER = 'K-WORK-7: both kinds, deliberately';
 /** A query passed through whole, `${q}`, not a value after a qualifier (`repo:${repo}`). */
@@ -92,7 +95,7 @@ describe('every issue search Kanon sends says is:issue or is:pr (K-WORK-7, kanon
 
   it("finds Kanon's searches, so the check below is not vacuous", () => {
     const files = new Set(sites.filter((s) => s.kind === 'raw').map((s) => s.at.split(':')[0]));
-    for (const f of ['scripts/weekly-digest.mjs', 'scripts/project-digest.mjs', 'scripts/promote.mjs', 'scripts/actions-minutes.mjs', 'scripts/capability-interlock.mjs', 'scripts/telemetry/kanon-health.mjs', '.github/workflows/overseer-agent-job.yml']) {
+    for (const f of ['scripts/weekly-digest.mjs', 'scripts/project-digest.mjs', 'scripts/promote.mjs', 'scripts/actions-minutes.mjs', 'scripts/capability-interlock.mjs', 'scripts/telemetry/kanon-health.mjs', 'scripts/lead-reconcile.mjs', '.github/workflows/overseer-agent-job.yml']) {
       expect(files, f).toContain(f);
     }
     expect(sites.filter((s) => s.kind === 'gh').map((s) => s.at.split(':')[0])).toContain('.github/workflows/overseer-agent-job.yml');
@@ -120,6 +123,17 @@ describe('the scope check fails each unscoped shape', () => {
     const graphql = 'const Q = `query($q: String!) { search(type: ISSUE, first: 1, query: $q) { issueCount } }`;\n';
     expect(js(`${graphql}gh(['-f', \`q=\${x}\`]);\nconst q = (r) => \`repo:\${r} label:bug\`;`)).toHaveLength(1);
     expect(js(`${graphql}const q = (r) => \`repo:\${r} is:issue label:bug\`;`)).toEqual([]);
+  });
+  it('a GraphQL search over issues in each of its spellings (kanon#1835)', () => {
+    // GitHub's `SearchType` enum, introspected 2026-12-04, names four issue searches.
+    for (const type of ['ISSUE', 'ISSUE_ADVANCED', 'ISSUE_SEMANTIC', 'ISSUE_HYBRID']) {
+      expect(js(`gql(\`search(type: ${type}, query: "repo:o/r label:bug", first: 100) { issueCount }\`);`), type).toHaveLength(1);
+      expect(js(`gql(\`search(type: ${type}, query: "repo:o/r is:issue label:bug", first: 100) { issueCount }\`);`), type).toEqual([]);
+    }
+    // The other searches aren't issue searches, and a longer name isn't one of the four.
+    for (const type of ['REPOSITORY', 'USER', 'DISCUSSION', 'ISSUES']) {
+      expect(js(`gql(\`search(type: ${type}, query: "repo:o/r label:bug", first: 100) { issueCount }\`);`), type).toEqual([]);
+    }
   });
   it('gh search issues with --include-prs', () => {
     expect(searchScope('w.yml', 'run: gh search issues "label:bug" --include-prs').problems).toHaveLength(1);
