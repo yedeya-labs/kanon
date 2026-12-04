@@ -56,6 +56,7 @@ import {
 } from './lead-reconcile.mjs';
 import { SPLIT_LABEL } from './split-lineage.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
+import { ensureLabels } from './lib/labels.mjs';
 import { isDatedMilestone } from './lib/milestones.mjs';
 import { markedRole, signed } from './lib/role-marker.mjs';
 
@@ -362,6 +363,9 @@ export async function run({ repo, apply, gh, env = process.env, summary = () => 
   }
   const plan = selectFeed({ valve: valve.n, globalWip, slots, issues, milestones, commentsOf });
   if (apply) {
+    // Create-before-apply (`K-WORK-12`, #1836): the REST add would create a missing label itself,
+    // with none of the taxonomy's colour or description. A failed read or create only warns.
+    if (plan.chosen.length) ensureLabels([IMPLEMENT], { repo, run: gh });
     for (const c of plan.chosen) {
       try {
         gh(['api', '-X', 'POST', `repos/${repo}/issues/${c.number}/labels`, '-f', `labels[]=${IMPLEMENT}`]);

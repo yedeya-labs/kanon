@@ -263,15 +263,35 @@ describe('every lane whose agent labels creates the labels first (plan 0005 §5.
 
 describe('every script that applies a label creates it first, from its gh wrapper', () => {
   const scripts = readdirSync(join(ROOT, 'scripts')).filter((f) => f.endsWith('.mjs')).map((f) => `scripts/${f}`);
+  // A `gh issue create` applies labels from a literal `--label`, or from a spread of the planning
+  // module's `plan()` args, whose `--label`s never appear in the script's text (#1836).
   const applies = (file: string): boolean => {
     const text = stripComments(file, read(file));
-    return /'--add-label'/.test(text) || (/'(?:issue|pr)', 'create'/.test(text) && /'--label'/.test(text));
+    const planned = /import \{[^}]*\bplan\b[^}]*\} from '\.\/issue-triage-defaults\.mjs'/.test(text);
+    return /'--add-label'/.test(text) || (/'(?:issue|pr)', 'create'/.test(text) && (/'--label'/.test(text) || planned));
+  };
+  // A REST call applies labels with a POST to an issue's `labels`, or a `labels` key in the body
+  // of a POST that creates an issue (#1836). GitHub creates a label such a call names and the
+  // repository lacks, with none of the taxonomy's colour or description (`K-WORK-12`).
+  const POSTS_LABELS = [
+    /`repos\/\$\{\w+\}\/issues\/\$\{[^}]+\}\/labels`/,
+    /`repos\/\$\{\w+\}\/issues`,\s*\{\s*method: 'POST',\s*body: \{[^\n]*\blabels: /,
+  ];
+  const posted = (file: string): number => {
+    const text = stripComments(file, read(file));
+    return Math.min(...POSTS_LABELS.map((re) => re.exec(text)?.index ?? Infinity));
+  };
+  const posts = (file: string): boolean => posted(file) < Infinity;
+  // Each with why it calls no `ensureLabels` of its own.
+  const POSTS_EXEMPT: Record<string, string> = {
+    'scripts/lane-push.mjs': "it runs in a lane's push job, on a token narrowed to the push (`K-AGENT-46`), and the labels it may apply are the lane's `--labels`, which the lane's label step creates before its agent runs",
+    'scripts/review-reask.mjs': 'it re-adds `review:please` only to a pull request it read carrying it, so the label exists',
   };
 
   it('finds the labelling scripts, so the check below is not vacuous', () => {
     expect(scripts.filter(applies).sort()).toEqual([
-      'scripts/bail-restart.mjs', 'scripts/brief-revise-recovery.mjs', 'scripts/dispatch-sweep.mjs', 'scripts/implement-crash.mjs', 'scripts/issue-backstop.mjs', 'scripts/lead-reconcile.mjs',
-      'scripts/merge-gate.mjs', 'scripts/overseer-file.mjs', 'scripts/review-recovery.mjs', 'scripts/split-lineage.mjs', 'scripts/telemetry-file.mjs',
+      'scripts/bail-restart.mjs', 'scripts/brief-revise-recovery.mjs', 'scripts/default-branch-red.mjs', 'scripts/dispatch-sweep.mjs', 'scripts/implement-crash.mjs', 'scripts/issue-backstop.mjs',
+      'scripts/lead-reconcile.mjs', 'scripts/merge-gate.mjs', 'scripts/overseer-file.mjs', 'scripts/review-recovery.mjs', 'scripts/split-lineage.mjs', 'scripts/telemetry-file.mjs',
       'scripts/workflow-health.mjs',
     ]);
   });
@@ -280,6 +300,27 @@ describe('every script that applies a label creates it first, from its gh wrappe
     const text = stripComments(file, read(file));
     expect(text).toMatch(/import \{[^}]*\bbeforeApply\b[^}]*\} from '\.\/lib\/labels\.mjs'/);
     expect(text).toMatch(/beforeApply\(args, \(a\) => execFileSync\('gh', a,/);
+  });
+
+  it('finds the scripts that apply labels through a REST call, so the check below is not vacuous (#1836)', () => {
+    expect(scripts.filter(posts).sort()).toEqual(['scripts/backlog-feed.mjs', 'scripts/deploy-report.mjs', 'scripts/lane-push.mjs', 'scripts/promote.mjs', 'scripts/review-reask.mjs']);
+    expect(Object.keys(POSTS_EXEMPT).filter((f) => !posts(f))).toEqual([]);
+  });
+
+  it.each(scripts.filter((f) => posts(f) && !POSTS_EXEMPT[f]))('%s creates the labels it posts with ensureLabels, before it posts them (#1836)', (file) => {
+    const text = stripComments(file, read(file));
+    expect(text).toMatch(/import \{[^}]*\bensureLabels\b[^}]*\} from '\.\/lib\/labels\.mjs'/);
+    const call = text.search(/\bensureLabels\(/);
+    expect(call, `${file} calls no ensureLabels`).toBeGreaterThanOrEqual(0);
+    expect(call, `${file} calls ensureLabels only after it posts the labels`).toBeLessThan(posted(file));
+  });
+
+  it("holds the push job's exemption to the lane's own labels, which its label step creates", () => {
+    const lane = parse(read('.github/workflows/agent-lane.yml')) as { jobs: Record<string, Job> };
+    const push = (lane.jobs.push?.steps ?? []).find((s) => /scripts\/lane-push\.mjs/.test(s.run ?? ''));
+    expect(push?.run).toContain('--labels "$LABELS"');
+    expect(push?.env?.LABELS).toBe('${{ inputs.labels }}');
+    expect(lane.jobs.run?.with?.labels).toBe('${{ inputs.labels }}');
   });
 });
 
