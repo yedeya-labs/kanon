@@ -281,6 +281,34 @@ describe("an Implementer's pull request is ready only when the merge gate says s
     expect(unsettled.verdict.rule).toBe('merge-state-unknown');
     expect(unsettled.readiness).toMatchObject({ by: 'merger', ready: false, lacks: ['merge-state-unknown'] });
   }, GATE_READS_TIMEOUT);
+
+  // The gate escalates a project brief on its own built-in pattern, after the declared paths, and
+  // under the same `escalating-path` rule. The lifted re-ask lifts it too, or a brief path is
+  // never "an escalation path alone", and the pull request the gate hands a person is listed
+  // nowhere (kanon#1855).
+  it("[STAT-7] is ready for a person's merge when the escalation path is a project brief alone", async () => {
+    const brief = 'docs/projects/9.md';
+    const touching = (over: Partial<PrWorld> = {}) => implementerPr({
+      files: [{ filename: brief, status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b', changes: 2 }],
+      headFiles: { [brief]: briefText('Which store? Was OPEN, now ✅ ANSWERED: Postgres.') },
+      ...over,
+    });
+
+    const alone = (await view(touching())).v;
+    expect(alone.verdict).toMatchObject({ action: 'escalate', rule: 'escalating-path' });
+    expect(alone.verdict.why).toContain(brief);
+    expect(alone.readiness).toMatchObject({ by: 'person', ready: true, lacks: [] });
+
+    // Still, once the Merger has labelled it for that path.
+    const labelled = touching({ labels: ['agent:implement', 'needs:human'], events: heldBy('example-merger[bot]'), comments: [escalation('escalating-path')] });
+    expect((await view(labelled)).v.readiness).toMatchObject({ by: 'person', ready: true, lacks: [] });
+
+    // Not the brief alone: what else stops the Merger is what it lacks, never the brief again.
+    const failing = (await view(touching({ checks: [ci('test', 'FAILURE')] }))).v;
+    expect(failing.readiness).toMatchObject({ by: 'person', ready: false });
+    expect(failing.readiness.lacks).not.toContain('escalating-path');
+    expect(failing.readiness.lacks.length).toBeGreaterThan(0);
+  });
 });
 
 describe("any other pull request is a person's to merge", () => {
