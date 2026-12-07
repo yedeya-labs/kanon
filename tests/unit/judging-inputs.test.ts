@@ -14,9 +14,12 @@ import { SPAWNS } from './helpers/spawns.js';
  *
  *   1. The list in `scripts/judging-inputs.mjs` and the rule's table agree, row for row.
  *   2. The review lane restores from that list in one step, from the DEFAULT branch, before
- *      any of the PR's code runs, and re-checks the pin after it, before the token exists.
+ *      any of the PR's code runs, and re-checks the pin after it, before the job receives
+ *      the token its `mint` job minted (`K-AGENT-49`).
  *   3. For each input on the list, the lane's own restore step, executed against a PR that
  *      edits it, leaves the default branch's copy in the tree and parks the PR's.
+ *   4. `K-AGENT-22`'s Enforced by line, and the job's tamper annotations, say what the lane
+ *      does (#1854).
  */
 
 const ROOT = process.cwd();
@@ -378,5 +381,84 @@ describe('what a commit pins is asked of the git reader, not the disk reader (ka
   it('while diskReader, the tamper tripwire, walks it: ignored files and what they link included', () => {
     const found = judgingInputs(diskReader(withWorktree()));
     expect(found).toEqual(expect.arrayContaining([...CLEAN, '.claude/worktrees/x/notes.md', 'docs/other.md']));
+  });
+});
+
+// ── 4. `K-AGENT-22`'s text, held to the lane it names (#1854) ────────────────────────────
+
+/** `K-AGENT-22`'s section of chapter 03, from its heading to the next rule. */
+const agent22 = (): string => {
+  const text = readFileSync(join(ROOT, 'rulebook/03-agents.md'), 'utf8');
+  const start = text.indexOf('### `K-AGENT-22`');
+  if (start < 0) throw new Error('K-AGENT-22 is not in rulebook/03-agents.md');
+  const end = text.indexOf('\n### ', start + 1);
+  return text.slice(start, end < 0 ? undefined : end);
+};
+/** One labelled paragraph of the section, such as `Enforced by`, which throws when it moves. */
+const agent22Field = (label: string): string => {
+  const m = new RegExp(`^\\*\\*${label}\\.\\*\\* (.+)$`, 'm').exec(agent22());
+  if (!m) throw new Error(`K-AGENT-22 has no **${label}.** paragraph`);
+  return m[1]!;
+};
+const RUN = join(ROOT, '.github/workflows/review-run.yml');
+type RunJob = { needs?: string | string[]; steps?: WorkflowStep[] };
+const runJobs = (): Record<string, RunJob> => (readFlattened(RUN) as { jobs: Record<string, RunJob> }).jobs;
+const MINTS = (s: WorkflowStep) => /create-github-app-token/.test(s.uses ?? '') || /private-key/.test(JSON.stringify(s.with ?? {}));
+
+describe('K-AGENT-22 describes the review lane as it is (#1854)', () => {
+  const steps = reviewJob().steps;
+
+  it('says the token is minted in the `mint` job (K-AGENT-49), and the lane mints it there, never in the agent’s job', () => {
+    const enforced = agent22Field('Enforced by');
+    expect(enforced).toMatch(/minted in a `mint` job/);
+    expect(enforced).toContain('`K-AGENT-49`');
+    const jobs = runJobs();
+    expect(jobs.mint?.steps?.some(MINTS), 'review-run.yml’s `mint` job mints the token').toBe(true);
+    expect([jobs.review?.needs].flat()).toContain('mint');
+    expect(steps.filter(MINTS), 'the agent’s job holds no key and mints nothing').toEqual([]);
+  });
+
+  it('says the digest is re-checked before the agent’s job receives the token, which is the lane’s order', () => {
+    expect(agent22Field('Enforced by')).toMatch(/re-checks the digest before the agent's job receives the App token/);
+    const verify = stepIndex(steps, REVERIFY, 're-checks the pin');
+    const receive = stepIndex(steps, (s) => s.id === 'app-token' && String(s.run ?? '').includes('::add-mask::'), 'receives the token');
+    expect(verify).toBeLessThan(receive);
+  });
+
+  it('names no install step: the review job runs none of the PR’s code (K-AGENT-24, held by review-verdict.test.ts)', () => {
+    expect(agent22Field('Rule')).not.toMatch(/install/i);
+    expect(agent22Field('Enforced by')).not.toMatch(/install/i);
+  });
+});
+
+describe('the review job’s tamper annotations blame only what ran (#1854)', () => {
+  const steps = reviewJob().steps;
+  const annotation = (id: string, title: string): string => {
+    const step = steps.find((s) => s.id === id);
+    if (!step) throw new Error(`the review job has no \`${id}\` step`);
+    const m = new RegExp(`::(?:error|warning) title=${title}::([^"]+)"`).exec(String(step.run ?? ''));
+    if (!m) throw new Error(`the \`${id}\` step has no "${title}" annotation`);
+    return m[1]!;
+  };
+  const PR_CODE_RAN = /PR's (own )?(script|project setup|install|code)\b[^.]*\bran\b|only the PR's/;
+
+  it('the scope warning names no step between the scope step and its check, because none runs there', () => {
+    const scope = stepIndex(steps, (s) => s.id === 'scope', 'scopes the review');
+    expect(steps[scope + 1]?.id).toBe('scope_place');
+    const text = annotation('scope_place', 'review scope');
+    expect(text).not.toMatch(PR_CODE_RAN);
+    expect(text).not.toMatch(/ran in between/);
+  });
+
+  it('the result-file error names the quality step, which runs Kanon’s script from the `kanon` step’s path', () => {
+    const text = annotation('result_pin', 'result file changed');
+    expect(text).not.toMatch(PR_CODE_RAN);
+    expect(text).toMatch(/quality step/);
+    expect(text).toMatch(/Kanon's/);
+    const quality = steps.find((s) => s.id === 'quality')!;
+    expect(quality.env?.KANON).toBe('${{ steps.kanon.outputs.path }}');
+    const runs = String(quality.run).split('\n').filter((l) => /^\s*node /.test(l));
+    expect(runs.length).toBeGreaterThan(0);
+    for (const l of runs) expect(l).toMatch(/^\s*node "\$KANON\/scripts\/agent-quality-columns\.mjs"/);
   });
 });

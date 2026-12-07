@@ -100,6 +100,10 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 - **2026-11-06.** The Owner decided that the bail list binds whoever implements a change, not only the Implementer lane: a person or a local Claude session too. Where no lane runs, as on a brief item reserved with `qa:human-action`, the plan is the pull request's first section, `## Plan`, which the Reviewer checks before the code. [#1566](https://github.com/yedeya-labs/kanon/issues/1566)
 - **2026-11-06.** The Owner decided that a scope-first bail waits where a person sees it, and that their reply restarts the work: "Enforced by" now names the implement lane's `decision:needed` ask and its restart on a member's reply. [#1649](https://github.com/yedeya-labs/kanon/issues/1649)
 
+## `K-AGENT-22`
+
+- **2026-12-07.** The rule and its Enforced by line no longer describe an install step the review lane doesn't have, or a token minted after the pin's re-check: the agent's job runs none of the PR's code (`K-AGENT-24`), the token is minted in a `mint` job of its own (`K-AGENT-49`), and the re-check runs before the agent's job receives it. A test now fails when the line stops naming the `mint` job or the re-check stops running before the token is received. The rule is otherwise unchanged. [#1854](https://github.com/yedeya-labs/kanon/issues/1854)
+
 ## `K-AGENT-24`
 
 - **2026-10-12.** The Reviewer's token mint asks for Checks, Commit statuses and Actions read again, after a narrowing of its permissions dropped the reads this rule depends on; a test now fails a mint that drops any of the three. [#691](https://github.com/yedeya-labs/kanon/issues/691)
