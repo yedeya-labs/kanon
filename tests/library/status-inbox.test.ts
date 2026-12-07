@@ -328,7 +328,7 @@ describe('kanon inbox', () => {
   it('[STAT-17] takes only --repo and --json, and reads nothing on a usage error', async () => {
     expect((await cli(['--repo', 'acme/shop', '--json'], world())).code).toBe(EXIT.ok);
     expect((await cli(['--repo=acme/shop'], world())).code).toBe(EXIT.ok);
-    for (const argv of [['--needs-owner'], ['--pr', '44'], ['--lanes', '--json'], ['extra']]) {
+    for (const argv of [['--needs-owner'], ['--pr', '44'], ['--lanes', '--json'], ['extra'], ['--json=false'], ['--help=no']]) {
       const r = await cli(argv, null);
       expect(r.code, argv.join(' ')).toBe(EXIT.usage);
       if (argv.includes('--json')) expect(JSON.parse(r.out)).toMatchObject({ schema: SCHEMA, status: 'error', exitCode: EXIT.usage });
