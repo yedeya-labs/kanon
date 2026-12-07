@@ -130,7 +130,7 @@ export const parseArgs = (argv) => {
       if (inline === undefined && v.startsWith('-')) throw new Error(`${flag} needs a value, not the flag "${v}"`);
       return v;
     };
-    if (flag === '-h' || flag === '--help') opts.help = true;
+    if ((flag === '-h' || flag === '--help') && inline === undefined) opts.help = true;
     else if (flag === '--repo') opts.repo = value();
     else if (flag === '--project') opts.project = number(flag, value());
     else if (flag === '--release' && inline === undefined) opts.release = true;
@@ -138,7 +138,7 @@ export const parseArgs = (argv) => {
     else if (flag === '--lanes' && inline === undefined) opts.lanes = true;
     else if (flag === '--needs-owner' && inline === undefined) opts.needsOwner = true;
     else if (flag === '--inbox' && inline === undefined) opts.inbox = true;
-    else if (flag === '--json') opts.json = true;
+    else if (flag === '--json' && inline === undefined) opts.json = true;
     else throw new Error(`unknown argument "${arg}"`);
   }
   if (opts.help && opts.json) throw new Error('--help and --json contradict each other; give one');
