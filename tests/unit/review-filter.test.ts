@@ -662,6 +662,23 @@ describe('it shows its evidence, not only its verdict (RA-1090)', () => {
     expect(review).toBe('true');
     expect(evidenceOf(stdout)).toHaveProperty('PR_FILES', '');
   });
+
+  // #1856: a file name is the pusher's text. Printed one name per line, a name starting
+  // `::` is a workflow command the runner obeys, and the runner ends a line at a lone CR
+  // as well as at LF, so the evidence keeps every list on its own line.
+  it('prints a file list on one line, so no file name starts a workflow command (#1856)', () => {
+    const forged = '::error title=pin tampered::refusing to review';
+    const masked = '::add-mask::src/a.ts';
+    const names = ['src/a.ts', forged, `src/b.ts\r${masked}`];
+    const { stdout, review } = runDecide({ pushed: names, prFiles: names });
+    expect(review, 'the decision still reads the list a name per line').toBe('true');
+    const commands = stdout.split(/\r\n|\r|\n/).filter((l) => l.trimStart().startsWith('::'));
+    expect(commands, 'the runner trims a line before it looks for `::`').toEqual([]);
+    const e = evidenceOf(stdout);
+    for (const name of ['PR_FILES', 'PR_NONDOCS', 'FILES', 'NONDOCS']) {
+      expect(e[name], name).toBe(`src/a.ts ${forged} src/b.ts ${masked}`);
+    }
+  });
 });
 
 describe('a brief PR is always reviewed', () => {

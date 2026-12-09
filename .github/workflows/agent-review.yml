@@ -561,9 +561,17 @@ jobs:
           # Written to the STEP SUMMARY as well as stdout, because a log line ages
           # out of usefulness the moment nobody is watching, and this is exactly the
           # class of defect nobody watches for.
+          #
+          # ONE LINE PER VALUE (#1856). A file list is the pusher's text, and printed a
+          # name per line, a file named `::error title=…::…` or `::add-mask::…` starts a
+          # line the runner obeys as a workflow command. The runner ends a line at a lone
+          # CR as well as at LF, so both become spaces. The variables keep their newlines:
+          # only what is printed is joined.
           evidence() {
-            printf '%s\n' "  $1: [$2]"
-            printf '%s\n' "| \`$1\` | \`$(printf '%s' "$2" | tr '\n' ' ')\` |" >> "$GITHUB_STEP_SUMMARY"
+            local flat
+            flat="$(printf '%s' "$2" | tr '\r\n' '  ')"
+            printf '%s\n' "  $1: [$flat]"
+            printf '%s\n' "| \`$1\` | \`$flat\` |" >> "$GITHUB_STEP_SUMMARY"
           }
 
           # READ, OR REPORT THAT YOU COULD NOT (RA-1093).
