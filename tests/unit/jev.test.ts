@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { validate } from '../../actions/agent-telemetry/schema.mjs';
 import {
   ENDPOINT, KINDS, MODEL, THRESHOLD, TIMEOUT_MS, UNANSWERED, buildRequest, call, decide, holdsKey, judge, parseResponse, unanswered,
 } from '../../scripts/telemetry/jev.mjs';
@@ -127,6 +128,34 @@ describe('what the request holds (§7.2)', () => {
 
   it('throws without the keys to check against, so an unchecked request is never sent', () => {
     expect(() => buildRequest(INPUT, {} as { keys: Set<string> })).toThrow(/no adopter keys/);
+  });
+});
+
+describe('a finding in the shape the schema stores (plan 0006 §2.1, #1857)', () => {
+  it('every fixture finding is a row `validate` accepts', () => {
+    for (const row of INPUT.findings) expect(validate(row)).toEqual({ ok: true });
+  });
+
+  it('splits rules and kanon_paths at their commas and de-duplicates them across findings', () => {
+    const base = INPUT.findings[0]!;
+    const findings = [
+      { ...base, rules: 'K-SELF-8,K-LAYOUT-10', kanon_paths: 'actions/agent-run/action.yml,docs/init.md' },
+      { ...base, rules: 'K-SELF-8', kanon_paths: 'actions/agent-run/action.yml' },
+    ];
+    for (const row of findings) expect(validate(row)).toEqual({ ok: true });
+    const { state } = buildRequest({ ...INPUT, findings }, { keys: KEYS });
+    expect(state.rules).toEqual(['K-LAYOUT-10', 'K-SELF-8']);
+    expect(state.kanon_paths).toEqual(['actions/agent-run/action.yml', 'docs/init.md']);
+  });
+
+  it('a finding without either field adds nothing to them', () => {
+    const bare = { ...INPUT.findings[0]! };
+    delete bare.rules;
+    delete bare.kanon_paths;
+    expect(validate(bare)).toEqual({ ok: true });
+    const { state } = buildRequest({ ...INPUT, findings: [bare] }, { keys: KEYS });
+    expect(state.rules).toEqual([]);
+    expect(state.kanon_paths).toEqual([]);
   });
 });
 
