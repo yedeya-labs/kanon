@@ -346,8 +346,9 @@ jobs:
       # step here: the push probe is off, and the commit-identity step needs an App slug (the
       # reviewer pushes nothing). This lane installs no toolchain, dependencies or database:
       # it runs none of the PR's code (kanon#185). The minted identity is checked by no one
-      # here, so `app-slug` is empty: the reviewer App token is minted deliberately LATE,
-      # after the pin's re-check (RA-1542), and does not exist yet.
+      # here, so `app-slug` is empty: the reviewer App token is minted in `review-run.yml`'s
+      # `mint` job (`K-AGENT-49`), and this job receives it only after the pin's re-check
+      # (RA-1542).
       - uses: $/actions/agent-setup
         id: setup
         if: steps.claim.outputs.proceed == 'true'
@@ -499,7 +500,7 @@ jobs:
               fi
               mode=incremental
             else
-              echo "::warning title=review scope::The incremental context changed after it was written — only the PR's project setup ran in between. Reviewing in full rather than on a diff the PR may have edited (RA-2455)."
+              echo "::warning title=review scope::The incremental context changed after it was written — though no step runs between the two, so something else on the runner rewrote it. Reviewing in full rather than on a diff the PR may have edited (RA-2455)."
             fi
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
@@ -516,24 +517,24 @@ jobs:
 
       # THE PIN, RE-READ BEFORE THE TOKEN (RA-1542). See the restore step for why it was
       # recorded there. No step runs PR code since kanon#185; the check stays as a
-      # tripwire, placed BEFORE the App token is minted, so a tree that no longer matches never gets a
-      # write-scoped identity, and nothing PR-authored runs between this check and the
-      # agent reading its playbook.
+      # tripwire, placed BEFORE this job receives the App token the `mint` job minted
+      # (`K-AGENT-49`), so a tree that no longer matches never gets a write-scoped identity,
+      # and nothing PR-authored runs between this check and the agent reading its playbook.
       #
       # FAILS CLOSED, and the failure is the review: a red job refusing to run is
       # recoverable, a verdict formed on PR-supplied instructions is not.
       #
-      # WHAT THIS DOES NOT DEFEND, stated so nobody reads more into it: a lifecycle
-      # script that subverts the RUNNER rather than the files — a background process
+      # WHAT THIS DOES NOT DEFEND, stated so nobody reads more into it: code that
+      # subverts the RUNNER rather than the files — a background process
       # outliving its step, `$GITHUB_PATH` injection, `sudo`, which a
       # hosted runner grants, or a plain write into the runner's action cache (RA-2697) —
       # can defeat any in-job check, this one included. That is
       # the same-repository pwn-request class `filter`'s fork gate bounds (RA-1117): the
       # actor is already a writer to this repository, and the merge is a human one.
       #
-      # THE SCRIPT IS NAMED BY THE `kanon` STEP'S OUTPUT, not by `KANON`: the PR's code has
-      # had `$GITHUB_ENV` since, and could point `KANON` at a script that prints the digest
-      # it was asked for.
+      # THE SCRIPT IS NAMED BY THE `kanon` STEP'S OUTPUT, not by `KANON`: any step can write
+      # `$GITHUB_ENV`, and a step that ever ran PR code here could point `KANON` at a script
+      # that prints the digest it was asked for. A step's outputs are the runner's.
       - name: Re-verify the pin before the agent reads it
         if: steps.claim.outputs.proceed == 'true'
         env:
@@ -1359,9 +1360,10 @@ jobs:
           echo "recover=$RECOVER" >> "$GITHUB_OUTPUT"
           # AND WHAT THE RESULT FILE HOLDS NOW, for the classify step to check (RA-2691 review).
           # Inline, the classifier read the file here, before anything else ran. In its own
-          # step it runs after the quality step, which executes the PR's own script — and a
-          # forged result file there would print a false "wait for the cap" and license a
-          # `reviewRecovery` retry. So the file is digested here and re-checked there.
+          # step it runs after the quality step, which runs Kanon's script from the `kanon`
+          # step's path — and a result file rewritten in between would print a false "wait
+          # for the cap" and license a `reviewRecovery` retry. So the file is digested here
+          # and re-checked there.
           RESULT="${RUNNER_TEMP:-/tmp}/claude-execution-output.json"
           if [ -f "$RESULT" ]; then
             echo "result_sha256=$(sha256sum -- "$RESULT" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -1430,8 +1432,8 @@ jobs:
             --filed-since "$SINCE"
 
       # THE RESULT FILE, RE-READ BEFORE THE CLASSIFIER READS IT (RA-2691 review). The reconcile
-      # step digested it before any PR code ran after the agent; the quality step since ran
-      # the PR's own script. A file that changed is not classified — the recovery command the
+      # step digested it; the quality step, which runs Kanon's script and none of the PR's
+      # code (kanon#185), has run since. A file that changed is not classified — the recovery command the
       # reconcile step printed still stands, and no breadcrumb runs, so nothing is retried on
       # a forged result. Same gate as the classify step, which also requires this to pass.
       - name: Re-verify the result file before the classifier reads it
@@ -1450,7 +1452,7 @@ jobs:
             echo "intact=true" >> "$GITHUB_OUTPUT"
             echo "result file as the reconcile step read it (${ACTUAL:0:12})"
           else
-            echo "::error title=result file changed::The agent's result file changed after the reconcile step read it — only the quality step's script ran in between. Not classifying it, so no retry is licensed from it (RA-2691)."
+            echo "::error title=result file changed::The agent's result file changed after the reconcile step read it — only the quality step, which runs Kanon's script, ran in between. Not classifying it, so no retry is licensed from it (RA-2691)."
           fi
 
       # WHY NO VERDICT WAS POSTED (RA-1408), through the `agent-classify` block (RA-2691) — the
@@ -1493,7 +1495,7 @@ jobs:
         run: echo "The model API failed part-way through. reviewRecovery retries this head once, after the cool-down (RA-2519)."
       # AND A RUN THAT EXITED ZERO WITH NO VERDICT (kanon#622). The classifier has nothing to say
       # about an agent that succeeded, so this one reads two facts fixed before the quality step
-      # runs the PR's code: the runner's outcome of the agent step, and the reconcile step's
+      # runs: the runner's outcome of the agent step, and the reconcile step's
       # `verdict=none`. Without it a red head whose only review went silent had no owner. The
       # name must match `NO_VERDICT_STEP` in .kanon/scripts/lane-retry.mjs.
       - name: "Retryable once: the review agent exited zero and posted no verdict"
