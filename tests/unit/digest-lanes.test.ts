@@ -180,11 +180,20 @@ describe('the narrative step can actually do its job (RA-1473)', () => {
     expect(Number(flag(args, '--max-budget-usd'))).toBeGreaterThan(0);
   });
 
-  it('moves each arm’s model chain as the reference adopter ran it', () => {
-    expect([flag(narrative(PROJECT).with?.claude_args, '--model'), flag(narrative(PROJECT).with?.claude_args, '--fallback-model')])
-      .toEqual(['claude-sonnet-5', 'claude-opus-5-5']);
-    expect([flag(narrative(WEEKLY).with?.claude_args, '--model'), flag(narrative(WEEKLY).with?.claude_args, '--fallback-model')])
-      .toEqual(['claude-haiku-4-5', 'claude-sonnet-5']);
+  it('keeps each arm’s model as the reference adopter ran it', () => {
+    expect(flag(narrative(PROJECT).with?.claude_args, '--model')).toBe('claude-sonnet-5');
+    expect(flag(narrative(WEEKLY).with?.claude_args, '--model')).toBe('claude-haiku-4-5');
+  });
+
+  // kanon#1838: each arm fell back to the next tier up (Haiku to Sonnet, Sonnet to Opus), at
+  // twice its model's input price. `K-OBS-15` allows a fallback only to a checked-output run,
+  // and only of the same tier or cheaper; nothing checks a digest's narrative, so it has none.
+  // A failed narrative is already loud: the classifier step below says why it didn't land.
+  it.each(DIGESTS)('%s: passes no --fallback-model, in the agent step or the finish block’s copy (K-OBS-15)', (file) => {
+    expect(narrative(file).with?.claude_args).toBeDefined();
+    expect(finish(file).with?.claude_args).toBeDefined();
+    expect(flag(narrative(file).with?.claude_args, '--fallback-model'), `${file} agent`).toBeUndefined();
+    expect(flag(finish(file).with?.claude_args, '--fallback-model'), `${file} finish`).toBeUndefined();
   });
 
   it.each(DIGESTS)('%s: the finish block records the flags the agent ran with', (file) => {
