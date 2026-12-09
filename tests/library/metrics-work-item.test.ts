@@ -267,6 +267,19 @@ describe('workItemRow', () => {
     expect(workItemRow(INPUT({}, { closing_issues: [{ ...issue, body: undefined }] }))).not.toHaveProperty('issue_body_chars');
   });
 
+  it("counts the first closing issue's acceptance criteria as ac_count, as the run row's issue_ac_count does (kanon#1831)", () => {
+    const issue = PR().closing_issues[0];
+    const body = 'Fix it.\n\n## Acceptance criteria\n\n- one\n- two\n    with a second line\n- three\n\nNotes after.';
+    const r = workItemRow(INPUT({}, { closing_issues: [{ ...issue, body }, { number: 5, labels: [], body: 'Acceptance criteria:\n- ignored' }] }));
+    expect(validate(r)).toEqual({ ok: true });
+    expect(r.ac_count).toBe(3);
+    // An issue with no criteria is a measured 0; an empty body too; an unread one is unknown.
+    expect(row.ac_count).toBe(0);
+    expect(workItemRow(INPUT({}, { closing_issues: [{ ...issue, body: null }] })).ac_count).toBe(0);
+    expect(workItemRow(INPUT({}, { closing_issues: [{ ...issue, body: undefined }] }))).not.toHaveProperty('ac_count');
+    expect(workItemRow(INPUT({}, { closing_issues: [] }))).not.toHaveProperty('ac_count');
+  });
+
   it('caps the closing issues and linked fixes at the schema\'s 20', () => {
     const many = Array.from({ length: 25 }, (_, k) => ({ number: 100 + k, labels: [] }));
     const r = workItemRow(INPUT({ links: { fix_prs: Array.from({ length: 25 }, (_, k) => 100 + k) } }, { closing_issues: [{ ...PR().closing_issues[0] }, ...many] }));
