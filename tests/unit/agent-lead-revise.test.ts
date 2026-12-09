@@ -8,6 +8,7 @@ import { callsSpine, jobPrompt, spineJobFor } from './helpers/spine.js';
 import { comparePatch, GH_COMPARE_ARM } from './helpers/compare-diff.js';
 import { writeStub } from './helpers/stub-bin.js';
 import { GH_REGISTER_ARM, LEAD_LOGIN, REGISTER_FIXTURE, registerEnv } from './helpers/register.js';
+import { headerLine } from '../../scripts/lib/role-marker.mjs';
 import { callerInputs } from './helpers/smoke-group.js';
 
 /**
@@ -87,7 +88,9 @@ case "$json" in
   # The reviewer's own CHANGES_REQUESTED reviews, which the round cap floors on (RA-969)
   # — since RA-1841 fingerprinted down to the DISTINCT PATCHES they faulted.
   *reviews*)  payload="$STUB_REVIEWS" ;;
-  *) payload="$STUB_META" ;;
+  # Only the fields asked for, as gh answers: a filter that reads a field it never
+  # requested reads null here, as it would in production (#1853, the PR body).
+  *) payload="$(printf '%s' "$STUB_META" | jq -c --arg f "$json" '. as $o | reduce ($f | split(",") | .[]) as $k ({}; . + {($k): $o[$k]})')" ;;
 esac
 if [ -n "$jqexpr" ]; then printf '%s' "$payload" | jq -r "$jqexpr"; else printf '%s' "$payload"; fi
 `;
@@ -137,8 +140,12 @@ const runFilter = ({
   workflowRef = 'example-org/example-repo/.github/workflows/agent-lead-revise.yml@refs/heads/main',
   // The PR's base branch, which the fingerprint's compare is rooted at (kanon#1432).
   baseRefName = 'main',
+  // The PR's body, which carries the role marker that says which of the Author App's roles
+  // opened it (K-AGENT-1, #1853). The Lead's own header by default, as the Lead writes it.
+  body = `${headerLine('Lead')}\n\nThe brief for project 961.`,
 }: {
   author: string;
+  body?: string;
   rounds?: number;
   changesRequested?: number;
   comments?: Array<{ author?: { login: string }; body: string }>;
@@ -219,6 +226,7 @@ const runFilter = ({
       ...registerEnv(filter, register),
       STUB_META: JSON.stringify({
         author: { login: author },
+        body,
         state: prState,
         files: files.map((path) => ({ path })),
         headRefName: 'docs/961-order-settlement-brief',
@@ -364,6 +372,47 @@ describe('the author identity check', () => {
     expect(REGISTER_FIXTURE).toContain(LEAD_LOGIN);
   });
 
+});
+
+describe("the Lead's role marker beside the login (K-AGENT-1, #1853)", () => {
+  /**
+   * The Implementer, Explorer, Lead and Overseer all post as the one Author App, so the
+   * login says which App opened the PR and only the body's role marker says which of its
+   * roles. `brief-revise-recovery.mjs`'s `briefPrs` asks the same question through `asRole`;
+   * the filter compared the login alone, so another role's PR touching a brief would have
+   * had the Lead dispatched onto it, and its branch moved by the spine's push job.
+   */
+  const LEAD = 'app/example-author';
+  const brief = 'The brief for project 961.';
+
+  it.each([
+    ["the Lead's own marker", `${headerLine('Lead')}\n\n${brief}`, true],
+    ["the Implementer's marker", `${headerLine('Implementer')}\n\nCloses #961.`, false],
+    ["the Explorer's marker", `${headerLine('Explorer')}\n\n${brief}`, false],
+    ["the Overseer's marker", `${headerLine('Overseer')}\n\n${brief}`, false],
+    ['no marker at all', brief, false],
+    ['an empty body', '', false],
+    // The FIRST marker decides, as `markedRole` reads it: one further down is a quotation.
+    ["another role's marker, quoting the Lead's below it", `${headerLine('Implementer')}\n\n> ${headerLine('Lead')}`, false],
+  ])('an Author App PR touching a brief, with %s: acts %s', (_, body, expected) => {
+    expect(runFilter({ author: LEAD, body }).act).toBe(expected);
+  });
+
+  it("says which role's marker it found when it skips", () => {
+    const { summary } = runFilter({ author: LEAD, body: `${headerLine('Implementer')}\n\nCloses #961.` });
+    expect(summary).toContain("role marker is 'Implementer'");
+    expect(runFilter({ author: LEAD, body: brief }).summary).toContain("role marker is 'none'");
+  });
+
+  it('asks the PR for its body, which the marker rides on', () => {
+    // The stub answers only the fields asked for, so this is the shipped read, not a copy.
+    expect(filter.run).toMatch(/gh pr view "\$PR" --repo "\$REPO" --json [^\n]*\bbody\b/);
+  });
+
+  it("decides through the library's asRole, the reader brief-revise-recovery uses", () => {
+    expect(filter.run).toContain('/scripts/lib/role-marker.mjs');
+    expect(filter.run).toContain('asRole(');
+  });
 });
 
 describe('the round cap', () => {

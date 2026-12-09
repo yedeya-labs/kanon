@@ -28,7 +28,8 @@
 #
 # ── SCOPED TIGHTLY, BECAUSE THE TRIGGER IS REPO-WIDE ────────────────────────
 # `pull_request_review` fires on EVERY review in the repo. Four conditions, all
-# checked before a token is minted: the Lead authored the PR, it touches
+# checked before a token is minted: the Lead authored the PR (the Author App's login
+# AND the Lead's role marker in its body, K-AGENT-1), it touches
 # docs/projects/**, it is open, and the verdict is CHANGES_REQUESTED. A COMMENT
 # carrying an approve (RA-378) is not a revision request.
 #
@@ -327,7 +328,7 @@ jobs:
             skip "review state is '$STATE', not changes_requested"
           fi
 
-          META="$(gh pr view "$PR" --repo "$REPO" --json author,state,files,headRefName,baseRefName,headRefOid)"
+          META="$(gh pr view "$PR" --repo "$REPO" --json author,body,state,files,headRefName,baseRefName,headRefOid)"
           AUTHOR="$(printf '%s' "$META" | jq -r '.author.login')"
           PRSTATE="$(printf '%s' "$META" | jq -r '.state')"
           BRIEFS="$(printf '%s' "$META" | jq -r '[.files[].path | select(startswith("docs/projects/"))] | length')"
@@ -443,6 +444,20 @@ jobs:
           AUTHOR_SLUG="${AUTHOR#app/}"          # strip the gh pr view prefix
           AUTHOR_SLUG="${AUTHOR_SLUG%\[bot\]}"  # strip the reviews-API suffix
           [ "$AUTHOR_SLUG" = "$LEAD_LOGIN" ] || skip "PR #$PR is authored by '$AUTHOR' (slug '$AUTHOR_SLUG'), not $LEAD_LOGIN"
+          # THE LOGIN SAYS WHICH APP, THE MARKER WHICH OF ITS ROLES (`K-AGENT-1`, #1853). The
+          # Implementer, Explorer, Lead and Overseer all open pull requests as the one Author
+          # App, so the login alone admitted another role's PR that touched a brief, and the
+          # Lead was dispatched onto it. The library's `asRole` decides, as it does for
+          # `brief-revise-recovery.mjs`'s `briefPrs`, so the churn and this filter agree on
+          # which PRs are the Lead's. The body comes over stdin, which no argument limit caps;
+          # a script that cannot run fails the step rather than reading as either answer.
+          MARKED_AS="$(printf '%s' "$META" | LEAD_LOGIN="$LEAD_LOGIN" node -e "
+            const pr = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            import(process.env.KANON + '/scripts/lib/role-marker.mjs').then((m) => {
+              const lead = m.asRole(process.env.ROLE, { login: pr.author?.login, expected: process.env.LEAD_LOGIN, body: pr.body });
+              console.log(lead ? 'lead' : (m.markedRole(pr.body) ?? 'none'));
+            })")"
+          [ "$MARKED_AS" = "lead" ] || skip "PR #$PR is the Author App's, but its body's role marker is '$MARKED_AS', not the $ROLE's (K-AGENT-1)"
           [ "$BRIEFS" -gt 0 ] || skip "PR #$PR touches no docs/projects/** file"
 
           # Bound the loop from the Lead's own marker comments — no stored state, and
