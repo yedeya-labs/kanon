@@ -1,7 +1,12 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { CI_WORKFLOW, MARKER, nextStep, declaredWatcher, notedRuns, openIssues, ownIssue, ownTexts } from '../../scripts/default-branch-red.mjs';
+import { TAXONOMY } from '../../scripts/lib/labels.mjs';
+import { writeStub } from './helpers/stub-bin.js';
 
 // kanon#1568 (the Owner's decision of 2026-11-06): two pull requests, each green on its own base,
 // merged minutes apart and turned the default branch red, and nothing said so. A red push run of
@@ -116,5 +121,52 @@ describe('a red default branch (#1568)', () => {
     // The verdict when the base's red check is the only block: REQUEST_CHANGES, not an open item.
     expect(job).toMatch(/When the base's\s+red check is your only block, the event is REQUEST_CHANGES/);
     expect(job).toMatch(/that block is not an open item, so it doesn't count in `<!-- qa:open-items N -->`/);
+  });
+});
+
+// #1836: `gh issue create --label` fails on a label the repository lacks, and the labels come from
+// a spread of `plan()`'s args, so the create-before-apply guard never saw this script. In a
+// repository with no `sev:high` yet, every red tick filed nothing and only warned.
+describe('a red default branch, in a repository that lacks its labels (#1836)', () => {
+  it("creates bug and sev:high from the taxonomy, then files the issue (MUTATION: dropping the gh wrapper's beforeApply turns this red)", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'default-branch-red-'));
+    const log = join(dir, 'calls.log');
+    const held = join(dir, 'labels');
+    writeFileSync(held, '');
+    writeFileSync(log, '');
+    writeStub(join(dir, 'gh'), [
+      '#!/usr/bin/env bash',
+      // One line a call: the body's newlines flattened.
+      `line="$*"; printf '%s\\n' "\${line//$'\\n'/ }" >> '${log}'`,
+      'case "$*" in',
+      `  "label list"*) printf '['; sep=; while IFS= read -r l; do printf '%s{"name":"%s"}' "$sep" "$l"; sep=,; done < '${held}'; printf ']' ;;`,
+      `  "label create"*) echo "$3" >> '${held}' ;;`,
+      // As the real `gh` does: a `--label` the repository lacks fails the create.
+      `  "issue create"*) prev=; for a in "$@"; do if [ "$prev" = "--label" ] && ! grep -qxF "$a" '${held}'; then echo "could not add label: '$a' not found" >&2; exit 1; fi; prev=$a; done; echo 'https://github.com/o/r/issues/9' ;;`,
+      `  "api repos/o/r") echo '{"default_branch":"main"}' ;;`,
+      `  "api repos/o/r/actions/workflows/"*) echo '{"workflow_runs":[{"id":41,"conclusion":"failure","html_url":"https://example.invalid/runs/41","head_sha":"abcdef1234567"}]}' ;;`,
+      `  "api repos/o/r/actions/runs/41/jobs"*) echo '{"jobs":[]}' ;;`,
+      `  "api --paginate"*) ;;`,
+      '  *) echo "unexpected gh $*" >&2; exit 1 ;;',
+      'esac',
+      '',
+    ].join('\n'));
+    const r = spawnSync('node', [join(process.cwd(), 'scripts/default-branch-red.mjs')], {
+      // In the fixture adopter, whose App register the script reads, as the sweep runs it.
+      cwd: join(process.cwd(), 'tests/fixtures/adopter'), encoding: 'utf8', timeout: 30_000,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', APPLY: '1', GITHUB_STEP_SUMMARY: '' },
+    });
+    expect(r.stdout).toContain('Default branch: filed https://github.com/o/r/issues/9.');
+    expect(r.stdout).not.toContain('::warning title=default-branch-red::');
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    const create = (name: string) => {
+      const t = TAXONOMY.find((l) => l.name === name);
+      return `label create ${name} --repo o/r --color ${t?.color} --description ${t?.description}`;
+    };
+    const filed = calls.findIndex((c) => c.startsWith('issue create'));
+    expect(calls.indexOf(create('bug'))).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf(create('sev:high'))).toBeGreaterThanOrEqual(0);
+    expect(Math.max(calls.indexOf(create('bug')), calls.indexOf(create('sev:high')))).toBeLessThan(filed);
+    expect(calls[filed]).toContain('--label bug --label sev:high');
   });
 });
