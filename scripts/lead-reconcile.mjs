@@ -2879,8 +2879,9 @@ export function deriveFollowUps(worlds, { run = gh, apply = APPLY, now = Date.no
     found = json(['issue', 'list', '--repo', REPO, '--state', 'open',
       ...REVIEWER_FOLLOW_UP.flatMap((l) => ['--label', l]),
       // search-zero: an empty answer only defers. Membership is appended, never removed, and
-      // the next tick lists the same window again (kanon#1322).
-      '--search', `created:>=${since}`, '--limit', '200', '--json', 'number,state,labels,body']);
+      // the next tick lists the same window again (kanon#1322). `gh issue list` adds
+      // `type:issue` itself; `is:issue` says it here too, as K-WORK-7 asks (kanon#1835).
+      '--search', `is:issue created:>=${since}`, '--limit', '200', '--json', 'number,state,labels,body']);
   } catch (err) {
     warn(`could not list reviewer follow-ups, so no membership was derived this tick — ${ghCause(err)}`);
     return { append: [], capped: 0, unexamined: 0, buckets: 1, bucket: 0 };
