@@ -73,7 +73,7 @@ For a pull request, `--pr` reads it as the Merger would on its next sweep, throu
 
 Whether it is ready is never the view's own judgement:
 
-- **The Implementer's pull request** is the Merger's, except when the merge gate escalates it, for any reason, or answers that it is a draft or not open: then it is a person's. It is ready when the merge gate answers `merge`. It is ready for a person's merge when the gate escalates it for an escalation path alone: the gate, asked again with the declared paths lifted, answers `merge`. Any other answer isn't ready, and the gate's rule is what it lacks.
+- **The Implementer's pull request** is the Merger's, except when the merge gate escalates it, for any reason, or answers that it is a draft or not open: then it is a person's. It is ready when the merge gate answers `merge`. It is ready for a person's merge when the gate escalates it for an escalation path alone: the gate, asked again with the declared paths lifted and its own `docs/projects/` brief path with them, answers `merge`. Any other answer isn't ready, and the gate's rule is what it lacks.
 - **Any other pull request** is a person's to merge, never the Merger's. That is one the gate skips as not provably the Implementer's: a person's, a Lead's brief, a dependency bump, the release pull request. It is ready when these hold, and the view names each one it lacks:
   - `checks`: the gate's check partition finds at least one check that counts, and none running, cancelled or failed;
   - `mergeable`: GitHub doesn't report it conflicting with its base branch, as `scripts/conflict-state.mjs` reads `mergeable` and `mergeStateStatus`. A mergeability GitHub is still computing doesn't hold it;

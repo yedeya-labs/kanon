@@ -109,7 +109,10 @@ const ZERO_TIME = '0001-01-01T00:00:00Z';
 /** The gate rules that skip a pull request as not the Implementer's (`[STAT-14]`). */
 const NOT_THE_IMPLEMENTERS = new Set(['not-the-implementer', 'not-implementer-label']);
 
-/** An escalation pattern nothing matches: the gate's verdict with the declared paths lifted. */
+/**
+ * An escalation pattern nothing matches: the gate's verdict with the declared paths lifted. The
+ * re-ask passes `briefs: false` with it, so the gate's built-in brief pattern is lifted too.
+ */
 const NO_PATHS = [/** @type {const} */ ([/(?!)/, 'no declared path'])];
 
 /**
@@ -526,14 +529,15 @@ export async function readinessOf(number, { reader, repo, now, context }) {
 /**
  * The Implementer's pull request (`[STAT-7]`): ready for the Merger when the gate answers merge;
  * ready for a person's merge when it escalates on an escalation path alone, which is when the
- * gate, given the same pull request with the declared paths lifted, answers merge. Every other
+ * gate, given the same pull request with the declared paths and its own brief pattern lifted,
+ * answers merge (kanon#1855). Every other
  * answer isn't ready, and the gate's rule is what it lacks.
  * @param {any} pr @param {any} verdict @param {any} gate @param {string} merger
  */
 function implementersReadiness(pr, verdict, gate, merger) {
   if (verdict.action === 'merge') return { by: 'merger', ready: true, lacks: [], why: `the merge gate answers merge: ${verdict.why}` };
   if (verdict.action === 'escalate' && verdict.rule === 'escalating-path') {
-    const lifted = mergeVerdict(heldForPathAlone(pr, merger) ? { ...pr, labels: pr.labels.filter((/** @type {string} */ l) => l !== 'needs:human') } : pr, { ...gate, escalations: NO_PATHS });
+    const lifted = mergeVerdict(heldForPathAlone(pr, merger) ? { ...pr, labels: pr.labels.filter((/** @type {string} */ l) => l !== 'needs:human') } : pr, { ...gate, escalations: NO_PATHS, briefs: false });
     if (lifted.action === 'merge') return { by: 'person', ready: true, lacks: [], why: `an escalation path is all that stops the Merger: ${verdict.why}` };
     return { by: 'person', ready: false, lacks: [lifted.rule], why: `it ${verdict.why}, and besides that the merge gate answers ${lifted.action} (${lifted.rule}): ${lifted.why}` };
   }
