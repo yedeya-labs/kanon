@@ -711,6 +711,22 @@ describe('the CLI, run as the workflow runs it', SPAWNS, () => {
     expect(r.stdout).toMatch(/status\.anthropic\.com/);
   });
 
+  // The agent writes its `KANON-STOP:` reason, and a lone CR ends a line for the runner, so
+  // unencoded it lets the agent print a workflow command of its own (kanon#1834).
+  it("prints an agent's KANON-STOP reason holding CR, LF or % as one ::error line (kanon#1834)", () => {
+    const forged = '::error title=Merge gate::forged';
+    const r = run(JSON.stringify({
+      type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.1,
+      result: `Done.\nKANON-STOP: x 100%\r${forged}\r\n::add-mask::secret`,
+    }), ['--arm', 'review agent']);
+    expect(r.outputs).toContain('kind=failed');
+    const lines = r.stdout.split(/\r\n|\r|\n/).filter((l) => l.startsWith('::'));
+    expect(lines, 'one workflow command, the classifier\'s own').toHaveLength(1);
+    expect(lines[0]).toMatch(/^::error title=review agent failed mid-run::/);
+    expect(lines[0]).toContain(`x 100%25%0D${forged}`);
+    expect(r.summary, 'the step summary is markdown, not a workflow command, so it keeps the text').toContain(`x 100%\r${forged}`);
+  });
+
   it('annotates a mid-run failure differently', () => {
     const r = run(JSON.stringify(MID_RUN));
     expect(r.stdout).toMatch(/failed mid-run/);
