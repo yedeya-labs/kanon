@@ -392,6 +392,33 @@ describe("any other pull request is a person's to merge", () => {
     expect((await view(personPr({ mergeStateStatus: 'BLOCKED', labels: ['blocked'] }))).v.readiness.ready).toBe(true);
   }, GATE_READS_TIMEOUT);
 
+  it("[STAT-14] judges a person's draft or closed pull request by the person's conditions too, and names its state first (kanon#1823)", async () => {
+    // The gate skips a draft or a closed pull request before it asks whose it is, so the view asks
+    // it again with the state lifted. A person's is still read for the four conditions, and the
+    // state is what it lacks first: GitHub merges no draft and no closed pull request.
+    const unlabelled = implementerPr({ labels: ['enhancement'] });
+    const cases: Array<[string, PrWorld, string, string[]]> = [
+      ["a person's draft, green and approved", personPr({ isDraft: true }), 'draft', ['draft']],
+      ["a person's draft with no review", personPr({ isDraft: true, reviews: [] }), 'draft', ['draft', 'approval']],
+      ["a person's draft, failing and conflicting", personPr({ isDraft: true, checks: [ci('test', 'FAILURE')], mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }), 'draft', ['draft', 'checks', 'mergeable']],
+      ["a person's closed pull request with a failed check", personPr({ state: 'CLOSED', checks: [ci('test', 'FAILURE')] }), 'not-open', ['not-open', 'checks']],
+      ['a draft brief with an open decision', briefPr('Which store? ⛔ OPEN', { isDraft: true }), 'draft', ['draft', 'decisions']],
+      ["the Implementer's draft without its label, unreviewed", { ...unlabelled, isDraft: true, reviews: [] }, 'draft', ['draft', 'approval']],
+    ];
+    for (const [name, w, rule, lacks] of cases) {
+      const { v } = await view(w);
+      expect(v.verdict.rule, name).toBe(rule);
+      expect(v.readiness, name).toEqual(expect.objectContaining({ by: 'person', ready: false, lacks }));
+    }
+    // The Implementer's draft or closed pull request keeps the gate's rule alone, unreviewed or not.
+    for (const [w, rule] of [
+      [implementerPr({ isDraft: true, reviews: [] }), 'draft'],
+      [implementerPr({ state: 'CLOSED', checks: [ci('test', 'FAILURE')] }), 'not-open'],
+    ] as Array<[PrWorld, string]>) {
+      expect((await view(w)).v.readiness, rule).toEqual(expect.objectContaining({ by: 'person', ready: false, lacks: [rule] }));
+    }
+  }, GATE_READS_TIMEOUT);
+
   it("[STAT-14] reads the Reviewer's latest verdict on the head, in either order, as the view's review field does", async () => {
     const changedThenApproved = (await view(personPr({ reviews: [approval(1, HEAD, 'CHANGES_REQUESTED'), approval(2, HEAD)] }))).v;
     expect(changedThenApproved.review).toMatchObject({ state: 'APPROVED', current: true });

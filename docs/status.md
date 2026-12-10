@@ -80,7 +80,7 @@ Whether it is ready is never the view's own judgement:
   - `approval`: the Reviewer's verdict on its head, as the review-recovery lane reads it, is an approval. A verdict stamped with an older commit doesn't count, nor does a comment: a review that requests changes on the head, or none at all, leaves it lacking;
   - `decisions`, for a brief only: the brief guard finds no open decision in it. A brief the default branch's `docs/qa/exemptions.md` lists as pre-standard isn't checked.
 
-  Nothing else is asked of it but the hold below, while a decision asked on it waits: a person merging it reads the rest on GitHub.
+  Nothing else is asked of it but its state and the hold below, while a decision asked on it waits: a person merging it reads the rest on GitHub. The gate skips a draft or a closed pull request before it asks whose it is, so the view asks it again with the state lifted. A person's draft or closed pull request is read for the four above too, and lacks `draft` or `not-open` first, since GitHub merges neither ([#1823](https://github.com/yedeya-labs/kanon/issues/1823)).
 
 - **A decision asked on it holds it** (`[STAT-18]`). A pull request of either kind that would be ready for a person's merge isn't, while it carries `decision:needed` and the decision asked on it waits: it has no ask, or no answer came after its latest ask, each read as [the inbox](#the-inbox) reads it. It lacks `ask`, and the inbox lists it only among the decisions, since merging it would pre-empt the answer. An answer recorded after the latest ask lifts the hold, though the label is still on. A pull request the Merger would merge isn't held: that is the merge gate's to judge ([#1501](https://github.com/yedeya-labs/kanon/issues/1501)).
 
@@ -303,7 +303,7 @@ A path names a field inside its parent: `project.items[].key` is the `key` of ea
 | `pr.readiness` | object | Whether it is ready to merge, and by whom. |
 | `pr.readiness.by` | string | `merger` when it is the Merger's to merge, `person` when it is a person's. |
 | `pr.readiness.ready` | boolean | True when it is ready for that merge. |
-| `pr.readiness.lacks` | array | What it lacks: for a person's pull request, `checks`, `mergeable`, `approval` or `decisions`; for the Implementer's, the merge gate's rule that stops it; for either that a person would merge, `ask` while a decision asked on it waits. Empty when it is ready. |
+| `pr.readiness.lacks` | array | What it lacks: for a person's pull request, `draft` or `not-open` when it is one, then `checks`, `mergeable`, `approval` or `decisions`; for the Implementer's, the merge gate's rule that stops it; for either that a person would merge, `ask` while a decision asked on it waits. Empty when it is ready. |
 | `pr.readiness.why` | string | A sentence saying why. |
 | `lanes` | object | The lane-health view, when `--lanes` asked for it: the fields below, or, when its reads didn't complete, only `error` and `reads`. |
 | `lanes.error` | string | Why the view has no answer, naming each read that failed. |
