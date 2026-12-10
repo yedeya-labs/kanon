@@ -11,7 +11,8 @@
 //     open issue, and, for an issue in one of the dispatch sweep's lanes, the sweep's own
 //     `classify` over the same conversation, open pull requests and live runs: its
 //     `awaiting-human` state, or a scope-first bail (`BAIL_RE`, as the project digest names one)
-//     as the Implementer's last word with nobody's answer after it;
+//     as the Implementer's last word with nobody's answer after it, the sweep's `decision-held`
+//     included, where the implement lane asked a person about the bail (kanon#1832);
 //   - the Lead's holds: `needs:human` on an issue with the hold marker in the Lead's own comment,
 //     as the reconciler counts it (`leadComments`, kanon#1399);
 //   - each open decision in an open brief pull request, as the readiness view reads it with the
@@ -235,9 +236,17 @@ async function view({ reader, repo, now }) {
         agent,
         sweep: lead,
       });
-      if (!SPOKE_LAST.has(v.state)) continue;
+      if (!SPOKE_LAST.has(v.state) && v.state !== 'decision-held') continue;
       const lastWord = rows.filter((c) => agent != null && asRole('Implementer', { login: c.login, expected: agent, body: c.body })).at(-1);
-      if (lastWord && BAIL_RE.test(lastWord.body)) reasons.add('scope-first-bail');
+      const bail = lastWord && BAIL_RE.test(lastWord.body) ? lastWord : null;
+      // ASKED ABOUT IS STILL A STOP (kanon#1832). The implement lane's `bail-ask` labels a
+      // member's bail `decision:needed` (kanon#1649), which the sweep reads before anything else,
+      // so it says `decision-held` and never whether anyone spoke after the bail. Read that here as
+      // the sweep reads it in its other states: nobody but an App after the bail.
+      const answered = (/** @type {{ createdAt?: string }} */ b) => rows.some((c) => !bots.has(norm(c.login)) && Date.parse(c.createdAt ?? '') > Date.parse(b.createdAt ?? ''));
+      if (v.state === 'decision-held') {
+        if (bail && !answered(bail)) reasons.add('scope-first-bail');
+      } else if (bail) reasons.add('scope-first-bail');
       else if (v.state === 'awaiting-human') reasons.add('awaiting-human');
     }
     if (reasons.size) stops.push({ number: issue.number, title: issue.title, url: issue.url, reasons: [...reasons] });

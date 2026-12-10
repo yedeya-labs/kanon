@@ -82,13 +82,17 @@ const quantiles = (us, { p90 = false } = {}) => {
 /**
  * Cache savings over the runs recorded in a window, every lane's, at list price (§4, group 8):
  * the dollars saved by the runs the price table prices, what share that is of what they would
- * have cost uncached, and the runs it can't price, with the models it doesn't hold.
+ * have cost uncached, and the runs it can't price, with the models it doesn't hold. A priced run
+ * with no `total_cost_usd` is in the dollars saved but not the share, whose denominator needs
+ * what it paid: unknown, never $0 (kanon#1821). It is counted in `withoutCost`.
  * @param {readonly RunRow[]} runs
  */
 function cacheSavingsOf(runs) {
   let usd = 0;
+  let shareSaved = 0;
   let paid = 0;
   let priced = 0;
+  let withoutCost = 0;
   let unpriced = 0;
   /** @type {Set<string>} */
   const models = new Set();
@@ -101,9 +105,15 @@ function cacheSavingsOf(runs) {
     }
     priced += 1;
     usd += saved;
-    paid += typeof run.total_cost_usd === 'number' ? run.total_cost_usd : 0;
+    if (!hasCost(run)) {
+      withoutCost += 1;
+      continue;
+    }
+    shareSaved += saved;
+    paid += /** @type {number} */ (run.total_cost_usd);
   }
-  return { usd: round(usd), runs: priced, share: usd + paid > 0 ? round(usd / (usd + paid)) : null, unpriced, unpricedModels: [...models].sort() };
+  const share = shareSaved + paid > 0 ? round(shareSaved / (shareSaved + paid)) : null;
+  return { usd: round(usd), runs: priced, share, withoutCost, unpriced, unpricedModels: [...models].sort() };
 }
 
 /**
@@ -262,7 +272,8 @@ export const mixText = (mix) => Object.entries(mix).filter(([, n]) => n > 0).map
 
 /** @param {Report['secondary']['cacheSavings']} c */
 function cacheText(c) {
-  const share = c.share === null ? '' : `, ${percent(c.share)} of what the priced runs would have cost uncached`;
+  const share = (c.share === null ? '' : `, ${percent(c.share)} of what the priced runs would have cost uncached`)
+    + (c.withoutCost ? ` (${c.withoutCost} priced runs report no cost, left out of the share: unknown, never $0)` : '');
   const models = c.unpricedModels.length ? ` (models the price table doesn't hold: ${c.unpricedModels.join(', ')}; or runs with no cache count)` : '';
   return `Cache savings, at API list price: ${dollars(c.usd)} over ${c.runs} runs in the window${share}. ${c.unpriced} runs could not be priced${models}: unknown, never $0.`;
 }

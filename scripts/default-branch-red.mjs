@@ -42,6 +42,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { appLogin, appPersona } from './app-register.mjs';
 import { plan } from './issue-triage-defaults.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
+import { beforeApply } from './lib/labels.mjs';
 import { signed } from './lib/role-marker.mjs';
 
 /** The marker the open issue carries, and with it, the run each red one was filed or updated for. */
@@ -164,7 +165,12 @@ if (isCliEntry(import.meta.url)) {
     console.log(line);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
   };
-  const gh = (/** @type {string[]} */ args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  // Create-before-apply (`K-WORK-12`, #1836): `gh issue create` fails on a label the repository
+  // lacks, so a repository with no `sev:high` yet would get no issue, on every red tick.
+  const gh = (/** @type {string[]} */ args) => {
+    beforeApply(args, (a) => execFileSync('gh', a, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }));
+    return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  };
   const json = (/** @type {string[]} */ args) => JSON.parse(gh(args));
   try {
     const record = existsSync('docs/qa/adoption.md') ? readFileSync('docs/qa/adoption.md', 'utf8') : null;

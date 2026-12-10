@@ -219,6 +219,18 @@ describe('kanon status prints one document, or the same result as prose', () => 
     }
     expect((await run(['--json'], null)).doc().error).toMatch(/--project <n>, --release, --pr <n>, --lanes, --needs-owner or --inbox/);
     expect((await run(['--needs-owner=yes', '--json'], null)).code).toBe(EXIT.usage);
+    // Every boolean flag refuses an inline value alike (#1858): --json=false turns nothing on, --help=no prints no help.
+    for (const flag of ['--release', '--lanes', '--needs-owner', '--inbox', '--json', '--help']) {
+      const argv = ['--release', `${flag}=no`];
+      const j = await run([...argv, '--json'], null);
+      expect(j.code, argv.join(' ')).toBe(EXIT.usage);
+      expect(j.doc().error).toBe(`unknown argument "${flag}=no"`);
+      const p = await run(argv, null);
+      expect(p.code, argv.join(' ')).toBe(EXIT.usage);
+      expect(p.err).toContain(`kanon status: unknown argument "${flag}=no"`);
+      expect(p.out, 'nothing on standard output').toBe('');
+      expect([j.readers, p.readers], 'nothing was read').toEqual([[], []]);
+    }
 
     // The needs-the-Owner view is a section of its own, the view's answer for the same reads, and in prose.
     const owner = await run(['--needs-owner', '--json'], owing());

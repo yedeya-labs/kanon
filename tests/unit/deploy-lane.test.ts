@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { validate } from '../../actions/agent-telemetry/schema.mjs';
 import {
@@ -13,6 +13,7 @@ import { DEFAULT_MILESTONE, PIPELINE_MILESTONE, plan } from '../../scripts/issue
 import { deployCallerFile } from '../../cli/init.mjs';
 import { loadRequirements } from '../../cli/callers.mjs';
 import * as collected from '../../scripts/lib/telemetry-artifacts.mjs';
+import { TAXONOMY, forgetLiveLabels } from '../../scripts/lib/labels.mjs';
 import { CI_POLL_MS, CI_WAIT_CEILING, deployCheck, GATE_MARGIN_MINUTES } from '../../scripts/deploy-gate.mjs';
 import { BUILD_DIR, buildArtifactName, checkBuild, listFiles, readBuild, treeDigest } from '../../scripts/deploy-build.mjs';
 
@@ -746,6 +747,15 @@ describe("deploy-row.mjs: one environment's row (plan 0010 §8, §10)", () => {
     }
   });
 
+  it('records a candidate tag as its release (kanon#1830)', () => {
+    const r = environmentRow(
+      { ...RUN, KANON_WORKFLOW_REF: 'yedeya-labs/kanon/.github/workflows/deploy.yml@refs/tags/candidate-v0.45.0', NEEDS: JSON.stringify({ declare: declared(), deploy: { result: 'cancelled', outputs: {} } }), ENVIRONMENT: 'staging', POSITION: '1' },
+      { now: new Date('2026-10-14T12:00:00Z'), api: (p: string) => (p.endsWith('/approvals') ? [] : { run_started_at: T(0) }) },
+    );
+    expect(r).toMatchObject({ row_kind: 'deploy', kanon_version: '0.45.0' });
+    expect(validate(r)).toEqual({ ok: true });
+  });
+
   it("fails at `build` when the job's download or digest check failed, before any hook, and carries the build's time (plan 0010 D5)", () => {
     const failed = row({ result: 'failure', outputs: { 'started-at': T(10), 'build-failed': 'true', 'deploy-outcome': '', 'smoke-outcome': '' } });
     expect(failed).toMatchObject({ outcome: 'failed', failed_stage: 'build' });
@@ -975,7 +985,40 @@ describe("deploy-report.mjs: one issue per environment (plan 0010 §8, decision 
     };
     return { api, writes };
   };
-  const base = { repo: 'acme/app', release: 'v1.2.0', runUrl: 'https://github.com/acme/app/actions/runs/1' };
+  /** The repository's labels as a fixture, for the create-before-apply: every call, and what it holds. */
+  const labelled = (labels: string[]) => {
+    const held = new Set(labels);
+    const calls: string[][] = [];
+    const gh = (args: string[]): string => {
+      calls.push(args);
+      if (args[0] === 'label' && args[1] === 'list') return JSON.stringify([...held].map((name) => ({ name })));
+      if (args[0] === 'label' && args[1] === 'create') held.add(args[2] ?? '');
+      return '';
+    };
+    return { gh, calls, held };
+  };
+  afterEach(() => forgetLiveLabels());
+  const base = { repo: 'acme/app', release: 'v1.2.0', runUrl: 'https://github.com/acme/app/actions/runs/1', gh: labelled(['bug', 'sev:high', 'sev:medium']).gh };
+
+  it("creates the labels it files with from the taxonomy, before the filing, in a repository that lacks them (#1836; MUTATION: dropping the ensureLabels call turns this red)", () => {
+    const repo = labelled([]);
+    const order: string[] = [];
+    const { api: listed } = issues();
+    const api = (path: string, opts: { method?: string, body?: unknown } = {}) => {
+      if (opts.method === 'POST') order.push(`POST ${path}`);
+      return listed(path, opts);
+    };
+    const gh = (args: string[]) => {
+      if (args[1] === 'create') order.push(`create ${args[2]}`);
+      return repo.gh(args);
+    };
+    report({ ...base, api, gh, environment: 'production', role: 'production', position: 2, outcome: 'failed', failed_stage: 'deploy' });
+    expect(order).toEqual(['create bug', 'create sev:high', 'POST repos/acme/app/issues']);
+    for (const name of ['bug', 'sev:high']) {
+      const t = TAXONOMY.find((l) => l.name === name);
+      expect(repo.calls).toContainEqual(['label', 'create', name, '--repo', 'acme/app', '--color', t?.color, '--description', t?.description]);
+    }
+  });
 
   it('files an issue titled for the failed environment: `sev:high` for production, the last', () => {
     const { api, writes } = issues();

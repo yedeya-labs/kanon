@@ -561,9 +561,17 @@ jobs:
           # Written to the STEP SUMMARY as well as stdout, because a log line ages
           # out of usefulness the moment nobody is watching, and this is exactly the
           # class of defect nobody watches for.
+          #
+          # ONE LINE PER VALUE (#1856). A file list is the pusher's text, and printed a
+          # name per line, a file named `::error title=…::…` or `::add-mask::…` starts a
+          # line the runner obeys as a workflow command. The runner ends a line at a lone
+          # CR as well as at LF, so both become spaces. The variables keep their newlines:
+          # only what is printed is joined.
           evidence() {
-            printf '%s\n' "  $1: [$2]"
-            printf '%s\n' "| \`$1\` | \`$(printf '%s' "$2" | tr '\n' ' ')\` |" >> "$GITHUB_STEP_SUMMARY"
+            local flat
+            flat="$(printf '%s' "$2" | tr '\r\n' '  ')"
+            printf '%s\n' "  $1: [$flat]"
+            printf '%s\n' "| \`$1\` | \`$flat\` |" >> "$GITHUB_STEP_SUMMARY"
           }
 
           # READ, OR REPORT THAT YOU COULD NOT (RA-1093).
@@ -726,14 +734,13 @@ jobs:
           # ── THE HEAD MUST COME FROM THIS REPOSITORY (RA-1117) ────────────────
           # `workflow_run` changed this job's security context, and the change is not
           # visible in the diff that made it. Under `pull_request`, GitHub WITHHOLDS
-          # secrets from a fork PR; under `workflow_run` it does not — while the job
-          # still checks out the PR head and runs the project's install on it, which executes
-          # lifecycle scripts from the checked-out `package.json`. Those run as the
-          # runner user in a job whose later steps receive QA_REVIEWER_APP_PRIVATE_KEY
-          # (an installation token with Contents+PullRequests write) and
-          # CLAUDE_CODE_OAUTH_TOKEN. "The secret is only referenced by a later step" is
-          # not a boundary: a process running as the runner user can tamper with
-          # $RUNNER_TEMP/_actions and the workspace between steps. Standard pwn-request.
+          # secrets from a fork PR; under `workflow_run` it does not — while the review
+          # job still checks out the PR head, and later receives the reviewer App token
+          # (minted in `review-run.yml`'s `mint` job, `K-AGENT-49`, with Contents and Pull
+          # requests write) and CLAUDE_CODE_OAUTH_TOKEN. No step of that job runs the head's
+          # code (kanon#185), but "the secret is only referenced by a later step" is not a
+          # boundary should one ever run it: a process running as the runner user can tamper
+          # with $RUNNER_TEMP/_actions and the workspace between steps. Standard pwn-request.
           #
           # Reachability today is nil — the repo is private and both collaborators are
           # admin, so there is no read-without-write principal to escalate. The gate is

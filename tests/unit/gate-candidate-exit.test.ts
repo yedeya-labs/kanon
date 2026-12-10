@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -187,33 +188,50 @@ describe('the taxonomy and the lane carry it', () => {
  * one file, the exit that reads it, and that file adds no label of any kind.
  */
 describe('no lane, script or prompt applies gate:declined', () => {
-  const walk = (dir: string, out: string[] = []): string[] => {
-    for (const e of readdirSync(join(ROOT, dir))) {
+  // Every tree that holds Kanon's lanes, scripts and prompts. `skills/` holds the prompts an
+  // agent loads by name (kanon#1839).
+  const DIRS = ['scripts', 'actions', '.github/workflows', '.github/ISSUE_TEMPLATE', 'docs/qa', 'cli', 'rulebook/templates', 'skills'];
+
+  const walk = (root: string, dir: string, out: string[] = []): string[] => {
+    for (const e of readdirSync(join(root, dir))) {
       const p = join(dir, e);
-      if (statSync(join(ROOT, p)).isDirectory()) walk(p, out);
+      if (statSync(join(root, p)).isDirectory()) walk(root, p, out);
       else if (/\.(mjs|js|ts|yml|yaml|sh|md)$/.test(e)) out.push(p);
     }
     return out;
   };
-  const files = ['scripts', 'actions', '.github/workflows', '.github/ISSUE_TEMPLATE', 'docs/qa', 'cli', 'rulebook/templates']
-    .filter((d) => { try { return statSync(join(ROOT, d)).isDirectory(); } catch { return false; } })
-    .flatMap((d) => walk(d));
-
-  it('reads the library, so the check below is not vacuous', () => {
-    expect(files.length).toBeGreaterThan(100);
-    expect(files).toContain(join('scripts', 'gate-candidate-exit.mjs'));
-  });
+  const filesUnder = (root: string): string[] => DIRS
+    .filter((d) => { try { return statSync(join(root, d)).isDirectory(); } catch { return false; } })
+    .flatMap((d) => walk(root, d));
 
   // A comment about the label applies nothing; a prompt (a YAML string, Markdown) is kept.
-  const code = (f: string): string => {
-    const t = read(f);
+  const code = (root: string, f: string): string => {
+    const t = readFileSync(join(root, f), 'utf8');
     if (/\.(mjs|js|ts)$/.test(f)) return t.replace(/(^|\s)\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
     if (/\.(ya?ml|sh)$/.test(f)) return t.replace(/(^|\s)#(\s.*)?$/gm, '$1');
     return t;
   };
+  const naming = (root: string): string[] => filesUnder(root).filter((f) => code(root, f).includes('gate:declined'));
+
+  const files = filesUnder(ROOT);
+
+  it('reads the library, so the check below is not vacuous', () => {
+    expect(files.length).toBeGreaterThan(100);
+    expect(files).toContain(join('scripts', 'gate-candidate-exit.mjs'));
+    expect(files).toContain(join('skills', 'file-issue', 'SKILL.md'));
+  });
 
   it('names gate:declined only in the exit script, outside comments', () => {
-    expect(files.filter((f) => code(f).includes('gate:declined'))).toEqual([join('scripts', 'gate-candidate-exit.mjs')]);
+    expect(naming(ROOT)).toEqual([join('scripts', 'gate-candidate-exit.mjs')]);
+  });
+
+  it('fails on a skill that names gate:declined (kanon#1839)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'gate-declined-'));
+    mkdirSync(join(root, 'scripts'));
+    writeFileSync(join(root, 'scripts', 'gate-candidate-exit.mjs'), "export const GATE_DECLINED_LABEL = 'gate:declined';\n");
+    mkdirSync(join(root, 'skills', 'triage'), { recursive: true });
+    writeFileSync(join(root, 'skills', 'triage', 'SKILL.md'), 'When the gate is wrong, apply `gate:declined`.\n');
+    expect(naming(root)).toEqual([join('scripts', 'gate-candidate-exit.mjs'), join('skills', 'triage', 'SKILL.md')]);
   });
 
   it('the exit script adds no label: its only write is the one DELETE of gate-candidate', () => {

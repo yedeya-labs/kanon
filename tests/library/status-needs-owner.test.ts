@@ -183,6 +183,29 @@ describe('the needs-the-Owner view', () => {
     expect(before.stops.map((s: Any) => s.number)).toContain(33);
   });
 
+  it('[STAT-10] a bail the implement lane asked about is still a scope-first-bail stop, until a person answers it (kanon#1832)', async () => {
+    // The implement lane's `bail-ask` labels a member's bail `decision:needed` and posts the ask
+    // as `github-actions` (kanon#1649), so the sweep reads the issue `decision-held`, not in
+    // flight or awaiting-human. The bail is still the Implementer's last word, and nobody has
+    // answered it: it is a stop, and the ask is listed among the decisions as well.
+    const asked = (createdAt: string) => ({ login: 'github-actions', body: ASK(), createdAt });
+    const w = ownerWorld({
+      issues: [
+        // An hour old, and a day and more: both a stop.
+        { number: 70, title: 'Add exports', labels: ['agent:implement', 'decision:needed'], comments: [implementer('SCOPE-FIRST BAIL — PRIVATE: a migration.', FRESH), asked(FRESH)] },
+        { number: 71, title: 'Add imports', labels: ['agent:implement', 'decision:needed'], comments: [implementer('SCOPE-FIRST BAIL — PRIVATE: credentials.', STALE), asked(STALE)] },
+        // A person answered after the ask and the label is still on: answered, so no stop.
+        { number: 72, title: 'Add audit log', labels: ['agent:implement', 'decision:needed'], comments: [implementer('SCOPE-FIRST BAIL — PRIVATE: auth.', STALE), asked(STALE), { login: 'octo', body: 'Go ahead.', createdAt: FRESH }] },
+        // Held on a decision with no bail as the Implementer's last word: the sweep's decision-held, no stop.
+        { number: 73, title: 'Add filters', labels: ['agent:implement', 'decision:needed'], comments: [implementer('PRIVATE plan, and a question.', STALE), asked(STALE)] },
+      ],
+    });
+    const v: Any = await needsOwnerView({ reader: w.reader, repo: w.repo, now: READ_AT });
+    expect(v.stops.map((s: Any) => [s.number, s.reasons])).toEqual([[70, ['scope-first-bail']], [71, ['scope-first-bail']]]);
+    expect(v.asks.map((a: Any) => a.number)).toEqual([70, 71, 72, 73]);
+    expect(JSON.stringify(v)).not.toMatch(/PRIVATE|SCOPE-FIRST|Go ahead/);
+  });
+
   it('[STAT-1] reads only through its reader, asking REST GETs and GraphQL queries, and writes nothing while it reads', async () => {
     const w = world();
     const v: Any = await needsOwnerView({ reader: w.reader, repo: w.repo, now: READ_AT });

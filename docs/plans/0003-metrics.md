@@ -184,7 +184,7 @@ A register row whose role the row can't carry (the Releaser, Intake) is `other_b
 | `files_code`, `files_tests`, `files_workflows`, `files_migrations`, `files_docs`, `files_specs`, `files_config`, `files_deps` | count | each changed file's **area** (§3.7) |
 | `esc_pipeline`, `esc_playbooks`, `esc_infra`, `esc_migrations`, `esc_schema`, `esc_payments`, `esc_auth`, `esc_other` | bool | the escalation category each changed path falls under (§3.7) |
 | `tests_added`, `tests_changed` | count | test-area files with status `added`, and `modified` or `renamed` |
-| `ac_count` | count | checklist items in the first closing issue's acceptance-criteria section |
+| `ac_count` | count | checklist items in the first closing issue's acceptance-criteria section, counted as the run row's `issue_ac_count` counts them (#1831) |
 | `spec_clauses_cited` | count | distinct `[AREA-N]` spec ids in that issue (chapter 02) |
 | `issue_body_chars`, `issue_paths_named` | count | as the run row has them (plan 0002), for the first closing issue |
 | `blocked_by_count` | count | the issue's GitHub `blocked-by` relationships |
@@ -240,6 +240,7 @@ The Implementer and the Merger file no issue and open no PR of their own, so an 
 - **`rework` opens only on the Reviewer's** `changes_requested` verdict, not on a human's.
 - **A Reviewer run with no verdict inside it** ends its `review` interval at the run's end.
 - **The Merger may not merge** (the second half of stage 1) is an input the collector sets from the Merger's escalation, `merger_blocked`. The interval opens at the later of the standing Reviewer approval and the last required check's completion on the approved head, when those checks are green.
+- **Not collected yet (#1831).** No reader sets `merger_blocked`, so that half of the `human` stage isn't measured: an approved, green item the Merger may not merge is counted in whichever later stage covers its wait, usually `other`. Nor is `wip_at_dispatch` written. Both need a source the collector doesn't read: a durable mark the Merger's escalation leaves, and the adopter's other open items at `dispatched_at`.
 - **`dispatched_at` ignores a dispatch label applied after `closed_at`.**
 - **When the first closing issue's timeline wasn't read,** `dispatched_at` is unknown, so the lead time and every stage field are left out, never measured from `opened_at`.
 - Every time is floored to its second before anything is subtracted, so the stages sum to `lead_time_s` exactly. The module checks that sum on every row it builds.
@@ -260,6 +261,8 @@ The Implementer and the Merger file no issue and open no PR of their own, so an 
 | `revert_days` | count | days from this item's merge to the revert's merge |
 | `fix_prs` | pattern `^\d{1,9}(,\d{1,9}){0,19}$` | §3.5 |
 | `first_fix_days` | count | days from this item's merge to the first linked fix's merge |
+
+**Not collected yet (#1831):** `red_first` and `verify_acs`. The collector doesn't read the final head's check runs, so neither is written, and no measure reads them.
 
 Escaped at 30 days means `revert_days` or `first_fix_days` is at most 30, computed at read time from the stored days. Closed-unmerged is `fate`, and needs no field.
 

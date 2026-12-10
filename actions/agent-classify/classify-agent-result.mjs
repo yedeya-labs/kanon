@@ -632,7 +632,13 @@ function cli() {
   const { kind, why } = classifyResult(result, model, { maxTurns, stepFailed, runtimeNotInstalled });
   const { level, title, body } = renderNotice(kind, why, { arm, recover, nonFatal, raisable });
 
-  console.log(`::${level} title=${title}::${body}`);
+  // THE BODY CARRIES THE AGENT'S TEXT (kanon#1834): a `KANON-STOP:` reason reaches it through
+  // `why`, and the runner ends a line at a lone CR, so `%`, CR and LF are encoded as
+  // `stop-check.mjs` encodes the same reason, and the agent can't write a workflow command of
+  // its own. The runner decodes them, so the annotation reads as before. The step summary below
+  // is a file of markdown, not a command, and keeps the text as it is.
+  const data = (/** @type {string} */ s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  console.log(`::${level} title=${data(title)}::${data(body)}`);
   if (process.env.GITHUB_OUTPUT) {
     // `retry` is read by the PR lanes' breadcrumb steps (scripts/lane-retry.mjs):
     // empty when waiting would not help.

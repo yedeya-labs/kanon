@@ -8,11 +8,16 @@
 // ABSENT MEANS UNKNOWN, NEVER ZERO (§3.1). A field whose source the reader didn't fetch is
 // left out: no `files`, no group-1 counts or band; no `reviews`, no review fields; no `runs`,
 // no `agent` or `queue` stage. So is a field whose declaration the reader couldn't read (an
-// area count, `knownAreas`), or whose author's class is unknown (`human_interventions`). A
-// field that needs a source no reader has yet (`ac_count` and `spec_clauses_cited` need the
-// adopter's criteria format and spec prefixes, `escalation_reasons` the Merger's comments,
-// `review_comments` the inline comments, `recoveries` the retry script's dispatches,
-// `guard_failures` the guards' check names) is left for the step that reads it.
+// area count, `knownAreas`), or whose author's class is unknown (`human_interventions`).
+//
+// NOT COLLECTED YET (kanon#1831). A field that needs a source no reader has yet is left out of
+// every row `deriveRows` writes, and so is every measure or stage that reads it:
+// `spec_clauses_cited` needs the adopter's spec prefixes, `escalation_reasons` the Merger's
+// comments, `review_comments` the inline comments, `recoveries` the retry script's dispatches,
+// `guard_failures` the guards' check names, `red_first` and `verify_acs` the check runs on the
+// final head, `merger_blocked` a mark the Merger's escalation leaves, and `wip_at_dispatch`
+// the adopter's other open items. `ac_count` is written: the first closing issue's criteria,
+// counted as the run row's `issue_ac_count` counts them (`issueAcCount`).
 //
 // THE ROW CARRIES NO LOGIN, PATH OR TEXT. Every value below is a count, a time, an enum, a
 // class or a number. `validate` is the enforcement: it rejects any field outside the schema's
@@ -20,7 +25,7 @@
 // the one invariant the schema can't state field by field: the stages sum to the lead time.
 
 import { describeErrors, validate } from '../../actions/agent-telemetry/schema.mjs';
-import { issueSize } from '../../actions/agent-telemetry/agent-telemetry.mjs';
+import { issueAcCount, issueSize } from '../../actions/agent-telemetry/agent-telemetry.mjs';
 import { classifyActor, isAgentClass } from './actors.mjs';
 import { areaCounts, escalationFlags, knownAreas } from './areas.mjs';
 import { BAND_VERSION, bandOf, diffSize } from './band.mjs';
@@ -188,8 +193,9 @@ export function workItemRow(input) {
   const issue = pr.closing_issues?.[0];
   if (issue) {
     // GitHub sends an empty body as null, which is 0 characters; an unread one is undefined.
-    const { issue_body_chars: chars, issue_paths_named: named } = issueSize(issue.body === undefined ? undefined : issue.body ?? '');
-    put(row, { issue_body_chars: chars, issue_paths_named: named, blocked_by_count: issue.blocked_by });
+    const body = issue.body === undefined ? undefined : issue.body ?? '';
+    const { issue_body_chars: chars, issue_paths_named: named } = issueSize(body);
+    put(row, { issue_body_chars: chars, issue_paths_named: named, ac_count: issueAcCount(body), blocked_by_count: issue.blocked_by });
   }
   const authorKind = classifyActor(pr.author, register, { body: pr.body, expect: 'implementer' });
   put(row, {

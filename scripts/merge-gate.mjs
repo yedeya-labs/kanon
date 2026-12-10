@@ -511,7 +511,7 @@ export function checkPartition(checks) {
  * projects both via `CONFLICT_JSON`; this typedef is the only place a future caller
  * learns it must too.
  *
- * @param {{escalations: Array<readonly [RegExp, string]>, implementer?: string, reviewer?: string, merger?: string, now?: number, ownRunId?: string|number|null}} who
+ * @param {{escalations: Array<readonly [RegExp, string]>, implementer?: string, reviewer?: string, merger?: string, now?: number, ownRunId?: string|number|null, briefs?: boolean}} who
  * `implementer`, `reviewer` and `merger` are the logins it compares: the register's rows in the
  * working directory by default, as a lane runs it in its checkout of the default branch. The
  * status core passes the ones it read from the default branch over the API, since it may run
@@ -523,8 +523,13 @@ export function checkPartition(checks) {
  * has it (kanon#54). There is no default, because a default would be a list
  * of paths the adopter never declared, and a missing list is a caller's bug that must throw
  * rather than merge a PR no path rule was applied to.
+ * `briefs` is whether the path rule adds the built-in `PROJECT_BRIEFS` to `escalations`, and
+ * is true unless a caller says otherwise. The Merger never does. Only the status core passes
+ * `false`, when it asks the verdict again with every escalation path lifted to learn whether
+ * a path is all that stops the Merger (`[STAT-7]`); keeping the brief there made a brief the
+ * one escalation path that never was (kanon#1855).
  */
-export function mergeVerdict(pr, { escalations, implementer = implementerLogin(), reviewer = reviewerLogin(), merger, now = Date.now(), ownRunId = null } = /** @type {any} */ ({})) {
+export function mergeVerdict(pr, { escalations, implementer = implementerLogin(), reviewer = reviewerLogin(), merger, now = Date.now(), ownRunId = null, briefs = true } = /** @type {any} */ ({})) {
   if (!Array.isArray(escalations) || escalations.length === 0) {
     throw new Error('mergeVerdict needs the escalating paths (`escalatingPaths` of docs/qa/escalation-paths.md), and was given none');
   }
@@ -584,7 +589,7 @@ export function mergeVerdict(pr, { escalations, implementer = implementerLogin()
   if (sev.length) return stop('escalating-label', `carries \`${sev.join('`, `')}\``);
 
   const touched = pr.files.flatMap((f) => {
-    const hit = [...escalations, PROJECT_BRIEFS].find(([re]) => re.test(f));
+    const hit = (briefs ? [...escalations, PROJECT_BRIEFS] : escalations).find(([re]) => re.test(f));
     return hit ? [`\`${f}\` (${hit[1]})`] : [];
   });
 

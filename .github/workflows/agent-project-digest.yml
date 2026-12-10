@@ -286,12 +286,13 @@ jobs:
           # (RA-1473). `Read` reads the briefs, `Bash` runs `gh` for the member issues and
           # their comments, and `Write` produces `narrative.txt`, which is the step's only
           # output. `tests/unit/digest-lanes.test.ts` holds it.
+          # NO FALLBACK MODEL, DELIBERATELY (K-AGENT-37, K-OBS-15, kanon#1838): nothing checks
+          # the narrative, so the rule allows it none. The same test holds it and the finish copy.
           claude_args: |
             --model claude-sonnet-5
             --effort high
             --max-turns 20
             --max-budget-usd 10
-            --fallback-model claude-opus-5-5
             --allowedTools Read,Bash,Glob,Grep,Write
             --exclude-dynamic-system-prompt-sections
 
@@ -318,7 +319,6 @@ jobs:
             --effort high
             --max-turns 20
             --max-budget-usd 10
-            --fallback-model claude-opus-5-5
             --allowedTools Read,Bash,Glob,Grep,Write
             --exclude-dynamic-system-prompt-sections
           # The version-2 telemetry row (plan 0002 §2.6, its decision 9: the digests record

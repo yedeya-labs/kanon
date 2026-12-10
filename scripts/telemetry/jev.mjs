@@ -89,10 +89,12 @@ const SIGNATURE = /** @type {const} */ (['lane', 'failed_stage', 'kanon_error', 
 
 /**
  * One finding row in plan 0006 §2.1's shape, as far as this module reads it. Every other field,
- * a run id, a time, a finding index, is never read, so it can't reach the request.
+ * a run id, a time, a finding index, is never read, so it can't reach the request. `rules` and
+ * `kanon_paths` are the schema's `list` type, one comma-separated string, as `validate` accepts
+ * and the store keeps them (#1857).
  * @typedef {{ reporter?: string, subject?: string, lane?: string | null, failed_stage?: string | null,
- *   kanon_error?: string | null, reason?: string | null, kanon_version?: string, rules?: string[],
- *   kanon_paths?: string[], fix_category?: string, evidence_level?: string, evidence?: string,
+ *   kanon_error?: string | null, reason?: string | null, kanon_version?: string, rules?: string,
+ *   kanon_paths?: string, fix_category?: string, evidence_level?: string, evidence?: string,
  *   suggested_fix?: string } & Record<string, unknown>} Finding
  * @typedef {{ classification?: string, runs?: number, adopters?: number } & Record<string, unknown>} Signal
  * @typedef {{ findings: Finding[], signal?: Signal | null, adopters?: number }} Input
@@ -106,6 +108,8 @@ const SIGNATURE = /** @type {const} */ (['lane', 'failed_stage', 'kanon_error', 
 /** A sorted list of the distinct strings among `lists`. */
 const union = (/** @type {unknown[][]} */ lists) =>
   [...new Set(lists.flat().filter((x) => typeof x === 'string'))].sort();
+/** A list field's items, as the schema stores it (comma-separated) or as an array, as `kanon-findings.mjs` reads it. */
+const items = (/** @type {unknown} */ v) => (Array.isArray(v) ? v.map(String) : typeof v === 'string' && v !== '' ? v.split(',') : []);
 
 /** Every string inside `value`. */
 function stringsOf(/** @type {unknown} */ value, /** @type {string[]} */ out = []) {
@@ -150,8 +154,8 @@ export function buildRequest(input, { keys, model = MODEL }) {
   for (const f of SIGNATURE) state[f] = first[f] ?? null;
   state.reporters = union(findings.map((f) => [f.reporter]));
   state.subjects = union(findings.map((f) => [f.subject]));
-  state.rules = union(findings.map((f) => f.rules ?? []));
-  state.kanon_paths = union(findings.map((f) => f.kanon_paths ?? []));
+  state.rules = union(findings.map((f) => items(f.rules)));
+  state.kanon_paths = union(findings.map((f) => items(f.kanon_paths)));
   state.fix_categories = union(findings.map((f) => [f.fix_category]));
   state.findings = findings.length;
   state.adopters = typeof input.adopters === 'number' ? input.adopters : null;
