@@ -53,7 +53,8 @@
 // deploy is refused `superseded`; a dispatch may go back, and says so (`rollback`). It reads
 // the commit of the deployment GitHub created for an earlier run's environment job, assumed to
 // be that run's commit (unmeasured, plan 0010 §14.2), and check 1 holds every run's commit to
-// the one it deploys (#911).
+// the one it deploys (#911). Under the `no-environments` marker GitHub creates no deployment, so
+// the check can't refuse: it passes and says why (plan 0010 §13, kanon#1877).
 //
 // ENV  GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, GITHUB_EVENT_NAME, GH_TOKEN (for `gh`)
 //      RELEASE_TAG      the `release` event's tag (`github.event.release.tag_name`)
@@ -501,11 +502,16 @@ export function environmentCheck(env, { api = ghApi } = {}) {
 
 /**
  * The supersede check: the environment's last successful deploy, by the Deployments API, and
- * whether this commit is older, the same, or newer.
- * @param {{ repo: string, environment: string, sha: string, trigger: string, api?: Api }} o
+ * whether this commit is older, the same, or newer. Under the `no-environments` marker the job
+ * sets no environment, so GitHub records no deployment to read: the check can't hold there, and
+ * says so, reading none, since any it found would predate the marker (plan 0010 §13, kanon#1877).
+ * @param {{ repo: string, environment: string, sha: string, trigger: string, fallback?: string, api?: Api }} o
  * @returns {{ ok: boolean, refusal: 'superseded' | null, redeploy: boolean, rollback: boolean, message: string }}
  */
-export function supersede({ repo, environment, sha, trigger, api = ghApi }) {
+export function supersede({ repo, environment, sha, trigger, fallback = '', api = ghApi }) {
+  if (fallback === 'no-environments') {
+    return { ok: true, refusal: null, redeploy: false, rollback: false, message: `Under the \`no-environments\` fallback GitHub records no deployment to \`${environment}\`, so the supersede check can't refuse an older release: a \`release\` run deploys \`${sha.slice(0, 12)}\` whatever \`${environment}\` last deployed. Weaker, as the record states (plan 0010 §13).` };
+  }
   const list = api(`repos/${repo}/deployments?environment=${encodeURIComponent(environment)}&per_page=100`);
   const deployments = (Array.isArray(list) ? list : []).filter((/** @type {any} */ d) => /^[0-9a-f]{40}$/.test(String(d?.sha ?? '')));
   const succeeded = (/** @type {any} */ d) => {
@@ -544,7 +550,7 @@ export function deployCheck(env, { api = ghApi } = {}) {
     const m = maintainerCheck({ repo, sha, fallback: env.FALLBACK, env, api });
     if (m) return { ok: false, outputs: { unauthorized: m.code }, message: m.message, title: 'Deploy production', code: m.code };
   }
-  const r = supersede({ repo, environment: env.ENVIRONMENT ?? '', sha, trigger: env.GITHUB_EVENT_NAME ?? '', api });
+  const r = supersede({ repo, environment: env.ENVIRONMENT ?? '', sha, trigger: env.GITHUB_EVENT_NAME ?? '', fallback: env.FALLBACK ?? '', api });
   return {
     ok: r.ok,
     outputs: { redeploy: String(r.redeploy), rollback: String(r.rollback), ...(r.refusal ? { refusal: r.refusal } : {}) },
