@@ -96,7 +96,9 @@ export function appliedLabels(dirs = undefined, root = process.cwd()) {
   for (const dir of dirs) {
     for (const file of walk(join(root, dir))) {
       const rel = file.slice(root.length + 1);
-      const text = stripComments(readFileSync(file, 'utf8'));
+      const raw = readText(file);
+      if (raw === null) continue;
+      const text = stripComments(raw);
 
       // `--label foo` / `--add-label foo`, quoted or bare, in YAML or JS.
       //
@@ -111,9 +113,26 @@ export function appliedLabels(dirs = undefined, root = process.cwd()) {
       //
       // The class is widened to SEE the interpolation, then the match is rejected —
       // which is what makes the guard do something.
-      for (const m of text.matchAll(/--(?:add-)?label[=\s]+['"]?([a-z][a-z0-9:_${}-]*)['"]?/g)) {
-        if (/[${}]/.test(m[1])) continue;
-        add(m[1], rel);
+      //
+      // FOUR MORE FORMS, because `gh` takes them and the guard didn't see them (kanon#1874):
+      //   · a COMMA LIST, `--add-label bug,needs:x`: `gh` applies every name in it, so each is
+      //     recorded, and an interpolated one is skipped on its own;
+      //   · an ARGUMENT ARRAY, `'--add-label', 'x'` in JS or `"--label", "x"` in YAML, where a
+      //     quote and a comma follow the flag rather than `=` or a space;
+      //   · the SHORT FLAG `-l`, read only on a `gh issue|pr create|list` call's logical line
+      //     (a shell `\` continuation joined), the subcommands that take it. Anywhere else
+      //     `-l` is `grep -l`, `wc -l` or `ls -l`, and reading their argument as a label is
+      //     the red run for the wrong reason this file refuses. An array that spreads that
+      //     call over several lines is read for `--label`, not for `-l`.
+      const value = String.raw`(?:[=\s]+|['"]\s*,\s*)['"]?([a-z][a-z0-9:_\${},-]*)`;
+      const names = (re, from) => {
+        for (const m of from.matchAll(re)) {
+          for (const name of m[1].split(',')) if (name && !/[${}]/.test(name)) add(name, rel);
+        }
+      };
+      names(new RegExp(`--(?:add-)?label${value}`, 'g'), text);
+      for (const line of text.replace(/\\\n/g, ' ').split('\n')) {
+        if (/\b(?:issue|pr)['"]?[\s,]+['"]?(?:create|list)\b/.test(line)) names(new RegExp(`(?<![\\w-])-l${value}`, 'g'), line);
       }
       // Issue forms attach labels declaratively — a `labels:` list under a form's
       // front matter, with no `gh` call for the patterns above to find (RA-1101).
@@ -165,11 +184,18 @@ export function appliedLabels(dirs = undefined, root = process.cwd()) {
   return out;
 }
 
+/**
+ * EVERY FILE, WHATEVER ITS EXTENSION (kanon#1874). The walk kept only `.yml`, `.yaml`, `.mjs`,
+ * `.js` and `.md`, so a declared `scripts/qa/file-bug.sh`, or a `.ts`, `.py` or `.cjs` file under a
+ * declared directory, was skipped and nothing said so, though `K-LAYOUT-8` says a declared entry
+ * covers every file under it. Now every file is walked, a text one is read, and one that isn't
+ * text is named by `unreadFiles`, which the run prints.
+ */
 function walk(dir, out = []) {
   let entries;
   try { entries = readdirSync(dir); } catch {
     // A single file the adopter declares as pipeline code (#728) is scanned as itself.
-    try { if (statSync(dir).isFile() && /\.(ya?ml|mjs|js|md)$/.test(dir)) out.push(dir); } catch { /* absent: nothing to scan */ }
+    try { if (statSync(dir).isFile()) out.push(dir); } catch { /* absent: nothing to scan */ }
     return out;
   }
   for (const e of entries) {
@@ -177,9 +203,27 @@ function walk(dir, out = []) {
     let st;
     try { st = statSync(p); } catch { continue; }
     if (st.isDirectory()) walk(p, out);
-    else if (/\.(ya?ml|mjs|js|md)$/.test(e)) out.push(p);
+    else if (st.isFile()) out.push(p);
   }
   return out;
+}
+
+/** A file's text, or `null` when it isn't text: a NUL byte is what marks a binary file. */
+function readText(file) {
+  const bytes = readFileSync(file);
+  return bytes.includes(0) ? null : bytes.toString('utf8');
+}
+
+/**
+ * The scanned files the guard can't read for labels, by path from `root`, so the run names each
+ * rather than skipping it without a word (kanon#1874).
+ * @param {string[]} [dirs]
+ */
+export function unreadFiles(dirs = undefined, root = process.cwd()) {
+  dirs ??= scanDirs(root);
+  return dirs.flatMap((dir) => walk(join(root, dir)))
+    .filter((file) => readText(file) === null)
+    .map((file) => file.slice(root.length + 1));
 }
 
 /** What the repo actually has. NOT swallowed: an unreadable label list is a
@@ -283,7 +327,9 @@ export function milestoneApplications(titles, dirs = undefined, root = process.c
   for (const dir of dirs) {
     for (const file of walk(join(root, dir))) {
       const rel = file.slice(root.length + 1);
-      const text = stripComments(readFileSync(file, 'utf8'));
+      const raw = readText(file);
+      if (raw === null) continue;
+      const text = stripComments(raw);
       for (const m of text.matchAll(re)) {
         const title = titles.find((t) => t.toLowerCase() === m[1].toLowerCase());
         if (!out.has(rel)) out.set(rel, []);
@@ -546,6 +592,7 @@ const main = () => {
 
   // 1. Every label the automation applies exists (RA-1089).
   const applied = appliedLabels(dirs);
+  for (const file of unreadFiles(dirs)) console.log(`label-guard: ${file} isn't text, so it wasn't read for labels.`);
   let live = null;
   try { live = liveLabels(); } catch (err) { unreadable("the repo's labels", err); }
   if (live) {
