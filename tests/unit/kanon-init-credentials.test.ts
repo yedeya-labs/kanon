@@ -393,10 +393,11 @@ describe('kanon init and the existing id-token holders (#631)', () => {
     const none = await run(dir, github, ['--json', '--no-apps', '--accept-id-token-holder', `deploy.yml#lint=${WHY}`]);
     expect(none.status).toBe(2);
     expect(JSON.parse(none.out).error).toMatch(/deploy\.yml's job lint holds no id-token: write/);
-    // #1879: it stops after inspecting (it read the repository on GitHub), yet prints the error
-    // document, exit 2, which docs/init.md's `error` row must cover: not only "before inspecting".
+    // #1879: it stops after inspecting, yet prints the error document, exit 2, which docs/init.md's
+    // `error` row must cover: not only "before inspecting". Only inspect() reads the rulesets; the
+    // login and the release pin, read before it, call gh too, so a count of calls can't show it.
     expect(JSON.parse(none.out)).toMatchObject({ status: 'error', exitCode: 2 });
-    expect(github.calls.length).toBeGreaterThan(0);
+    expect(github.calls.map((c) => c.args[1])).toContainEqual(expect.stringMatching(/^repos\/[^/]+\/[^/]+\/rulesets\?/));
     const statuses = tableColumn('### The document');
     const errorRow = tableColumn('### The document', 2)[statuses.indexOf('`error`')];
     expect(errorRow).toContain('or on a usage error found after it, a stale `--accept-id-token-holder`');
