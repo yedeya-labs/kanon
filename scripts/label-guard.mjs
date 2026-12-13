@@ -118,13 +118,15 @@ export function appliedLabels(dirs = undefined, root = process.cwd()) {
       //   · a COMMA LIST, `--add-label bug,needs:x`: `gh` applies every name in it, so each is
       //     recorded, and an interpolated one is skipped on its own;
       //   · an ARGUMENT ARRAY, `'--add-label', 'x'` in JS or `"--label", "x"` in YAML, where a
-      //     quote and a comma follow the flag rather than `=` or a space;
+      //     quote and a comma follow the flag rather than `=` or a space. There the value must be
+      //     QUOTED: `'--add-label', label` passes a variable, and reading `label` (or `plan` from
+      //     `plan.label`) as a label would red a correct file, the wrong-reason run this file refuses;
       //   · the SHORT FLAG `-l`, read only on a `gh issue|pr create|list` call's logical line
       //     (a shell `\` continuation joined), the subcommands that take it. Anywhere else
       //     `-l` is `grep -l`, `wc -l` or `ls -l`, and reading their argument as a label is
       //     the red run for the wrong reason this file refuses. An array that spreads that
       //     call over several lines is read for `--label`, not for `-l`.
-      const value = String.raw`(?:[=\s]+|['"]\s*,\s*)['"]?([a-z][a-z0-9:_\${},-]*)`;
+      const value = String.raw`(?:[=\s]+['"]?|['"]\s*,\s*['"])([a-z][a-z0-9:_\${},-]*)`;
       const names = (re, from) => {
         for (const m of from.matchAll(re)) {
           for (const name of m[1].split(',')) if (name && !/[${}]/.test(name)) add(name, rel);

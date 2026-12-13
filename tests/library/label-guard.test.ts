@@ -160,6 +160,16 @@ describe('the forms a label is applied in, and the files it is applied from (kan
     expect(labels.get('zz-yaml-array')).toEqual(new Set(['.github/workflows/x.yml']));
   });
 
+  it('reads no variable as a label: in an argument array the value must be quoted', () => {
+    const root = fixture();
+    writeFileSync(
+      join(root, 'scripts/qa/vars.mjs'),
+      "run(['issue', 'edit', n, '--add-label', label]);\nrun(['issue', 'edit', n, '--label', lane.label]);\nrun(['pr', 'create', '-l', name]);\nrun([\"issue\", \"edit\", n, \"--add-label\", plan.label]);\n",
+    );
+    const labels = appliedLabels(undefined, root);
+    expect([...labels].filter(([, files]) => files.has('scripts/qa/vars.mjs')).map(([l]) => l)).toEqual([]);
+  });
+
   it('reads every declared file and every file under a declared directory, whatever its extension', () => {
     const root = fixture();
     expect(scanDirs(root)).toEqual(expect.arrayContaining(['scripts/qa', 'bin/file-bug.sh']));
