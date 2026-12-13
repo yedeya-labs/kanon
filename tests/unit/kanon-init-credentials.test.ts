@@ -8,7 +8,7 @@ import { telemetryCallerFile } from '../../cli/callers.mjs';
 import { TELEMETRY_QUESTION } from '../../cli/init.mjs';
 import { consentQuestion } from '../../cli/init.mjs';
 import { SPAWNS } from './helpers/spawns.js';
-import { ROOT, hasYq, REQ, REPO, PINNED, checkout, ok, fakeGitHub, writes, run, person, changing, laneCheck, read, type Doc, parse } from './helpers/kanon-init.js';
+import { ROOT, hasYq, REQ, REPO, PINNED, checkout, ok, fakeGitHub, writes, run, person, changing, laneCheck, read, type Doc, parse, tableColumn } from './helpers/kanon-init.js';
 
 // Its cases run `kanon init` against a real git checkout, and several run lane-check, so every
 // case takes the spawn budget (#436).
@@ -393,6 +393,13 @@ describe('kanon init and the existing id-token holders (#631)', () => {
     const none = await run(dir, github, ['--json', '--no-apps', '--accept-id-token-holder', `deploy.yml#lint=${WHY}`]);
     expect(none.status).toBe(2);
     expect(JSON.parse(none.out).error).toMatch(/deploy\.yml's job lint holds no id-token: write/);
+    // #1879: it stops after inspecting (it read the repository on GitHub), yet prints the error
+    // document, exit 2, which docs/init.md's `error` row must cover: not only "before inspecting".
+    expect(JSON.parse(none.out)).toMatchObject({ status: 'error', exitCode: 2 });
+    expect(github.calls.length).toBeGreaterThan(0);
+    const statuses = tableColumn('### The document');
+    const errorRow = tableColumn('### The document', 2)[statuses.indexOf('`error`')];
+    expect(errorRow).toContain('or on a usage error found after it, a stale `--accept-id-token-holder`');
     expect(writes(github.calls)).toEqual([]);
     expect(existsSync(join(dir, 'docs/qa/adoption.md'))).toBe(false);
     for (const v of ['deploy.yml#deploy', 'deploy#deploy=why', 'deploy.yml=why', '.github/workflows/deploy.yml#deploy=why', 'deploy.yml#deploy=  ']) {
