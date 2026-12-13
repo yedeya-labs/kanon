@@ -27,6 +27,7 @@ import {
   PRE_STANDARD_SKIPS,
   exemptSummary,
   KIND_BUCKETS,
+  ITEM_KINDS,
   checkTrackingIssue,
   trackingIssueProblems,
   PERSON_DECISION_SUBJECTS,
@@ -68,7 +69,7 @@ Acceptance criteria:
 - \`[AREA-1]\` — the criterion this issue takes on.
 
 ### Issue B — Do the second thing
-**Milestone:** Product Backlog · **Labels:** \`sev:high\`
+**Milestone:** Product Backlog · **Labels:** \`enhancement\` · \`sev:high\`
 **Depends on:** Issue A (its schema change is what this reads)
 
 Acceptance criteria:
@@ -427,10 +428,36 @@ describe('the decomposition, read as the reconciler reads it', () => {
     expect(problems(emptied).join('\n')).toContain('EMPTY body');
   });
 
+  // kanon#1873: `K-WORK-23` gives every planned item a kind label, and its Enforced-by line says
+  // the guard checks each item names its labels. An item without one is filed invisible to
+  // every query that counts work by kind, and the tick files it all the same.
+  it('reports an item whose labels hold no kind label, naming the item (K-WORK-23)', () => {
+    const noKind = problems(withSection('Decomposition', SECTIONS[2][1].replace('`enhancement` · `sev:high`', '`sev:high`')));
+    expect(noKind).toEqual([expect.stringContaining('“Do the second thing” carries no kind label')]);
+    expect(noKind[0]).toContain('`enhancement`, `bug` or `pipeline-improvement`');
+    expect(noKind[0]).toContain('K-WORK-23');
+  });
+
+  it('reports an item with no **Labels:** at all, naming the item (K-WORK-23)', () => {
+    const noLabels = problems(withSection('Decomposition', SECTIONS[2][1].replace(' · **Labels:** `enhancement` · `sev:high`', '')));
+    expect(noLabels).toEqual([expect.stringContaining('“Do the second thing” carries no kind label')]);
+  });
+
+  it('accepts each of the three kinds an item may carry', () => {
+    // A tracking issue's kinds are an item's too, so the two lists can't drift apart.
+    expect(ITEM_KINDS).toEqual(expect.arrayContaining(Object.keys(KIND_BUCKETS)));
+    for (const kind of ['enhancement', 'bug']) {
+      expect(problems(withSection('Decomposition', SECTIONS[2][1].replace('`enhancement` · `sev:high`', `\`${kind}\` · \`sev:high\``)))).toEqual([]);
+    }
+    // Issue A, in the fixture as it stands, is the third.
+    expect(SECTIONS[2][1]).toContain('**Labels:** `pipeline-improvement`');
+    expect(problems(brief())).toEqual([]);
+  });
+
   it('reports a label token welded to prose', () => {
     const welded = withSection(
       'Decomposition',
-      SECTIONS[2][1].replace('**Labels:** `sev:high`', '**Labels:** `sev:high` and it is urgent because the gate depends on it'),
+      SECTIONS[2][1].replace('`sev:high`', '`sev:high` and it is urgent because the gate depends on it'),
     );
     expect(problems(welded).join('\n')).toContain('not a label');
   });
@@ -644,6 +671,7 @@ describe('the pre-standard exemption names every check it skips (kanon#190)', ()
     'criteria-gap': [decomposition('Acceptance criteria:\n\n1. `[AREA-1]` — c.\n3. `[AREA-3]` — c.'), /criterion 2 is written 3/],
     'criterion-refs': [withSection('Scope', `${PAD} As Issue B criterion 9 says.`), /“Issue B criterion 9” points at nothing/],
     'person-decision': [withSection('Decisions', `${PAD}\n\n1. **The monthly spend ceiling. ✅ ANSWERED (Lead, technical): $5.**\n`), /decision 1 is marked answered by the Lead/],
+    'kind-label': [withSection('Decomposition', SECTIONS[2][1].replace('`enhancement` · `sev:high`', '`sev:high`')), /carries no kind label/],
   };
 
   it('lists each skipped check once, with a label', () => {
@@ -946,7 +974,7 @@ Acceptance criteria:
 - \`[AREA-1]\` — the criterion this issue takes on.
 
 ### Issue B — Do the second thing
-**Milestone:** Product Backlog · **Labels:** \`sev:high\`
+**Milestone:** Product Backlog · **Labels:** \`enhancement\` · \`sev:high\`
 **Depends on:** ${depsB}
 
 Acceptance criteria:
