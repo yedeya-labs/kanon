@@ -103,6 +103,11 @@ export const GATE_MARGIN_MINUTES = 15;
 export const CI_WAIT_CEILING = 360 - GATE_MARGIN_MINUTES;
 /** The workflow whose `push` run the gate waits for (`K-SHIP-8`). */
 export const CI_WORKFLOW = 'ci.yml';
+/**
+ * The page size for the lists the gate reads to the end, a run's jobs and an environment's
+ * deployments: GitHub's largest. A page shorter than this is the last (#1878).
+ */
+const PAGE_SIZE = 100;
 
 /** A refusal, by its code. */
 export class Refusal extends Error {
@@ -294,8 +299,21 @@ export function waitForCi({ repo, sha, branch, waitMinutes, api, now = Date.now,
       if (run.conclusion !== 'success') {
         throw new Refusal('ci-red', `CI's run on \`${sha.slice(0, 12)}\` concluded \`${run.conclusion}\` (${run.html_url ?? `run ${run.id}`}): only a green commit deploys (K-SHIP-8)`);
       }
-      const jobs = api(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`);
-      const red = (Array.isArray(jobs?.jobs) ? jobs.jobs : []).filter((/** @type {any} */ j) => j?.conclusion !== 'success' && j?.conclusion !== 'skipped');
+      // Every page of the jobs (#1878): a job that failed under `continue-on-error` leaves the run
+      // `success`, and only this list shows it, wherever a matrix puts it.
+      const jobs = [];
+      let total = 0;
+      for (let page = 1; ; page++) {
+        const body = api(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=${PAGE_SIZE}${page > 1 ? `&page=${page}` : ''}`);
+        const rows = Array.isArray(body?.jobs) ? body.jobs : [];
+        if (page === 1) total = Number(body?.total_count) || 0;
+        jobs.push(...rows);
+        if (rows.length < PAGE_SIZE) break;
+      }
+      if (jobs.length < total) {
+        throw new Refusal('ci-red', `CI's run on \`${sha.slice(0, 12)}\` reads as green, but the gate read ${jobs.length} of its ${total} job(s), so it can't vouch for the rest (K-SHIP-8)`);
+      }
+      const red = jobs.filter((/** @type {any} */ j) => j?.conclusion !== 'success' && j?.conclusion !== 'skipped');
       if (red.length) {
         throw new Refusal('ci-red', `CI's run on \`${sha.slice(0, 12)}\` has ${red.length} job(s) not green: ${red.map((/** @type {any} */ j) => `\`${j.name}\` ${j.conclusion ?? j.status}`).join(', ')} (K-SHIP-8)`);
       }
@@ -506,14 +524,24 @@ export function environmentCheck(env, { api = ghApi } = {}) {
  * @returns {{ ok: boolean, refusal: 'superseded' | null, redeploy: boolean, rollback: boolean, message: string }}
  */
 export function supersede({ repo, environment, sha, trigger, api = ghApi }) {
-  const list = api(`repos/${repo}/deployments?environment=${encodeURIComponent(environment)}&per_page=100`);
-  const deployments = (Array.isArray(list) ? list : []).filter((/** @type {any} */ d) => /^[0-9a-f]{40}$/.test(String(d?.sha ?? '')));
   const succeeded = (/** @type {any} */ d) => {
     const statuses = api(`repos/${repo}/deployments/${d.id}/statuses?per_page=1`);
     return Array.isArray(statuses) && statuses[0]?.state === 'success';
   };
   // Newest first, as the API lists them; the job's own deployment is in progress, never a success.
-  const last = deployments.find(succeeded);
+  // Page by page until a page holds a success or the list ends (#1878), so a run of failed or
+  // unfinished deploys longer than a page never hides the last success.
+  /** @type {any[]} */
+  const deployments = [];
+  let last;
+  for (let page = 1; ; page++) {
+    const list = api(`repos/${repo}/deployments?environment=${encodeURIComponent(environment)}&per_page=${PAGE_SIZE}${page > 1 ? `&page=${page}` : ''}`);
+    const rows = Array.isArray(list) ? list : [];
+    const read = rows.filter((/** @type {any} */ d) => /^[0-9a-f]{40}$/.test(String(d?.sha ?? '')));
+    deployments.push(...read);
+    last = read.find(succeeded);
+    if (last || rows.length < PAGE_SIZE) break;
+  }
   if (!last) return { ok: true, refusal: null, redeploy: false, rollback: false, message: `No earlier successful deploy to \`${environment}\`.` };
   const redeploy = last.sha === sha || deployments.some((/** @type {any} */ d) => d !== last && d.sha === sha && succeeded(d));
   if (last.sha === sha) return { ok: true, refusal: null, redeploy, rollback: false, message: `\`${sha.slice(0, 12)}\` is what \`${environment}\` last deployed: deploying it again.` };

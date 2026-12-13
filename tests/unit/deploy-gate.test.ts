@@ -139,6 +139,39 @@ describe('the gate (plan 0010 §3)', () => {
     expect(refusal(run({}, { [CI_RUNS]: undefined }))).toBe('ci-red');
   });
 
+  describe('check 4 reads every page of the run\'s jobs (#1878)', () => {
+    const JOBS = `repos/${REPO}/actions/runs/7/jobs?per_page=100`;
+    const greenJobs = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ name: `matrix ${from + i}`, conclusion: 'success' }));
+
+    it("refuses a red job on the second page of a green-concluding run (MUTATION: reading the first page alone turns this red)", () => {
+      // A job under `continue-on-error` fails and the run still concludes `success`: only the jobs
+      // list shows it, and a matrix can put it past the first 100.
+      const { api, calls } = github({
+        [JOBS]: { total_count: 120, jobs: greenJobs(100) },
+        [`${JOBS}&page=2`]: { total_count: 120, jobs: [...greenJobs(9, 100), { name: 'matrix 109', conclusion: 'failure' }, ...greenJobs(10, 110)] },
+      });
+      const r = gate(ENV, { api, now: () => 0, sleep: () => {} });
+      expect(r.ok ? 'admitted' : r.refusal).toBe('ci-red');
+      expect(r.ok ? '' : r.message).toMatch(/1 job\(s\) not green: `matrix 109` failure/);
+      expect(calls).toContain(`${JOBS}&page=2`);
+    });
+
+    it('admits a run whose jobs are green on every page, and stops at the first short page', () => {
+      const { api, calls } = github({
+        [JOBS]: { total_count: 120, jobs: greenJobs(100) },
+        [`${JOBS}&page=2`]: { total_count: 120, jobs: greenJobs(20, 100) },
+      });
+      expect(gate(ENV, { api, now: () => 0, sleep: () => {} }).ok).toBe(true);
+      expect(calls).not.toContain(`${JOBS}&page=3`);
+    });
+
+    it("refuses when it read fewer jobs than the run has (MUTATION: the `total_count` comparison removed turns this red)", () => {
+      const r = run({}, { [JOBS]: { total_count: 120, jobs: greenJobs(20) } });
+      expect(refusal(r)).toBe('ci-red');
+      expect(r.ok ? '' : r.message).toMatch(/read 20 of its 120 job\(s\)/);
+    });
+  });
+
   it('check 4: waits for a running CI, polling every 60 seconds, and admits it once green', () => {
     let n = 0;
     const r = run({}, { [CI_RUNS]: () => (n++ < 2 ? running : green) });
@@ -475,5 +508,36 @@ describe('the supersede check (plan 0010 §3)', () => {
   it('marks a redeploy of the commit last deployed, or of one that succeeded before', () => {
     expect(sup('release', [{ id: 1, sha: SHA, state: 'success' }])).toMatchObject({ ok: true, redeploy: true });
     expect(sup('release', [{ id: 3, sha: OLDER, state: 'success' }, { id: 1, sha: SHA, state: 'success' }], 'behind')).toMatchObject({ ok: true, redeploy: true });
+  });
+
+  describe('reads deployments past the first page until it finds a success (#1878)', () => {
+    const LIST = `repos/${REPO}/deployments?environment=production&per_page=100`;
+    const FAILED = 'c'.repeat(40);
+    const paged = (pages: Array<Array<{ id: number, sha: string, state: string }>>) => {
+      const all = pages.flat();
+      return github({
+        ...Object.fromEntries(pages.map((p, i) => [i ? `${LIST}&page=${i + 1}` : LIST, p.map(({ id, sha }) => ({ id, sha }))])),
+        ...Object.fromEntries(all.map(({ id, state }) => [`repos/${REPO}/deployments/${id}/statuses?per_page=1`, [{ state }]])),
+        [`repos/${REPO}/compare/${SHA}...${OLDER}`]: { status: 'ahead' },
+      });
+    };
+    const failures = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ id: from - i, sha: FAILED, state: 'failure' }));
+
+    it("refuses `superseded` when the last success is on the second page (MUTATION: reading the first page alone turns this red)", () => {
+      const { api, calls } = paged([failures(100, 1000), [{ id: 3, sha: OLDER, state: 'success' }]]);
+      const r = supersede({ repo: REPO, environment: 'production', sha: SHA, trigger: 'release', api });
+      expect(r).toMatchObject({ ok: false, refusal: 'superseded' });
+      expect(calls).toContain(`${LIST}&page=2`);
+    });
+
+    it('stops at the page that holds a success, and at the first short page when none does', () => {
+      const found = paged([[...failures(99, 1000), { id: 3, sha: OLDER, state: 'success' }], [{ id: 2, sha: FAILED, state: 'failure' }]]);
+      expect(supersede({ repo: REPO, environment: 'production', sha: SHA, trigger: 'release', api: found.api })).toMatchObject({ ok: false, refusal: 'superseded' });
+      expect(found.calls).not.toContain(`${LIST}&page=2`);
+      const none = paged([failures(100, 1000), failures(5, 900)]);
+      expect(supersede({ repo: REPO, environment: 'production', sha: SHA, trigger: 'release', api: none.api })).toMatchObject({ ok: true, refusal: null });
+      expect(none.calls).toContain(`${LIST}&page=2`);
+      expect(none.calls).not.toContain(`${LIST}&page=3`);
+    });
   });
 });
