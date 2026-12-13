@@ -92,7 +92,7 @@ This chapter governs projects: work too large for one issue, planned by the Lead
 
 **Why.** These are the conditions that otherwise stop a tick hours after the merge. Membership is decided by position, not presence, because documents that discussed the marker were once absorbed as project members.
 
-**Enforced by.** The brief guard parses the decomposition the same way the reconciler does and fails on a missing milestone, a malformed dependency, a cycle, a misplaced closing reference, or a blocking edge stated in prose but missing from the dependency line (`K-LAYOUT-12`). The reconciler reads membership by position.
+**Enforced by.** The brief guard parses the decomposition the same way the reconciler does and fails on a missing milestone, an item with no kind label, a malformed dependency, a cycle, a misplaced closing reference, or a blocking edge stated in prose but missing from the dependency line (`K-LAYOUT-12`). The reconciler reads membership by position.
 
 **Class.** framework
 
