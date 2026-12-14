@@ -2240,8 +2240,11 @@ export const diagnose = async (deps, opts) => {
   }
   // A hook still as init's stub installs nothing, so a lane that calls it runs the agent in a tree
   // with no toolchain, and a CI job that calls it, such as init's `Gates`, runs the gates in one
-  // (#1607 point 12). A note: the lane runs, and the person may mean it.
-  const hookCallers = [...installed.filter((l) => req.lanes[l]?.setupHook), ...setupHookJobs(workflows)];
+  // (#1607 point 12). A note: the lane runs, and the person may mean it. Only against a release whose
+  // requirements file declares `setupHook`, as docs/doctor.md says (#1870): it and the Gates job
+  // shipped together in 0.45.0, so a release without it asks nothing here, of a lane or a CI job.
+  const declaresSetupHook = Object.values(req.lanes ?? {}).some((l) => typeof l?.setupHook === 'boolean');
+  const hookCallers = declaresSetupHook ? [...installed.filter((l) => req.lanes[l]?.setupHook), ...setupHookJobs(workflows)] : [];
   if (hookCallers.length && isStubHook(read(req.hook.path), parseYaml)) {
     find('hook.stub', req.hook.path, `is still the stub kanon init wrote, which installs nothing, and ${hookCallers.join(', ')} call${hookCallers.length > 1 ? '' : 's'} it to install the project before they run its code.`, {
       text: `Replace its step with the steps that install your toolchain and dependencies, keeping the inputs it declares (docs/lanes.md, "The project-setup hook").`,

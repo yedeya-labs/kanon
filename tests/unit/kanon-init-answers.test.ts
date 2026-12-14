@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { GITHUB_DEFAULT_LABELS, INSTALL_WAIVER_REASONS, withChoices } from '../../cli/init.mjs';
 import { readWaivers } from '../../scripts/lib/waivers.mjs';
 import { SPAWNS } from './helpers/spawns.js';
-import { REQ, checkout, fakeGitHub, parse, read, run } from './helpers/kanon-init.js';
+import { REQ, checkout, fakeGitHub, fields, parse, read, run, tableColumn } from './helpers/kanon-init.js';
 
 // Each case runs `kanon init` against a real git checkout (#436).
 vi.setConfig({ testTimeout: SPAWNS.timeout });
@@ -34,6 +34,9 @@ describe('kanon init and a file an answer turns off (#1607 point 11)', () => {
     expect(existsSync(join(dir, DB))).toBe(true);
     const dry = parse(await run(dir, fakeGitHub(), json(['--test-database', 'none', '--dry-run'])));
     expect(fileOf(dry, DB)).toMatchObject({ status: 'removed', content: null, diff: expect.arrayContaining(['- **Test database:** `hook`']) });
+    // #1879: docs/init.md's `content` row says so, so a program reading the contract expects the null.
+    const contentRow = tableColumn('### A file', 2)[fields('### A file').indexOf('content')];
+    expect(contentRow).toContain('Null for a `kept` or `removed` file');
     expect(dry.changes.map((c) => String(c.message))).toContainEqual(expect.stringMatching(/^Would remove docs\/qa\/test-database\.md, exactly as init writes it, which the test database answer none/));
     expect(existsSync(join(dir, DB))).toBe(true);
     // #1629: the summary the person confirms counts it.

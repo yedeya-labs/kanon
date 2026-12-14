@@ -79,6 +79,19 @@ describe('hook.stub', () => {
     expect(of(r, 'hook.stub')).toEqual([expect.objectContaining({ subject: REQ.hook.path, message: expect.stringContaining('.github/workflows/ci.yml job gates calls it') })]);
   });
 
+  it('is quiet against a release whose requirements file has no setupHook, for a lane and a CI job alike (#1870)', async () => {
+    // A release before 0.45.0 declares no setupHook on any lane, and init wrote no Gates job then.
+    const older = clone(REQ);
+    for (const lane of Object.values(older.lanes)) delete (lane as { setupHook?: boolean }).setupHook;
+    const files = withLane('agent-rebase');
+    files[CI] = ciFile(PINNED, 'main', { gates: ['npm test'] });
+    const r = await run(checkout(files), fakeGitHub({ releases: { [NEXT]: older } }), ['--json', '--to', NEXT]);
+    expect(of(r, 'hook.stub')).toEqual([]);
+    // The same --to with a release that declares it names the lane and the job.
+    const now = await run(checkout(files), fakeGitHub({ releases: { [NEXT]: clone(REQ) } }), ['--json', '--to', NEXT]);
+    expect(of(now, 'hook.stub')).toEqual([expect.objectContaining({ message: expect.stringMatching(/agent-rebase, \.github\/workflows\/ci\.yml job gates call it/) })]);
+  });
+
   it('is quiet where the hook installs something, or no installed lane calls it', async () => {
     const files = withLane('agent-rebase');
     files[REQ.hook.path] = hookFile(REQ.hook.inputs).replace(/run: echo[^\n]*/, 'run: npm ci');

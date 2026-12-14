@@ -2933,7 +2933,8 @@ export const SCHEMA = 'kanon-init/v1';
 
 /**
  * The JSON document `init` prints with `--json` (docs/init.md), filled in as it runs. `error` is
- * set only when it stopped before inspecting the repository, so nothing changed.
+ * set only when it stopped before inspecting the repository, or on a usage error found after it
+ * (a stale --accept-id-token-holder, #1879), so nothing changed.
  * @typedef {{
  *   repository: string | null,
  *   pin: string | null,
@@ -3066,7 +3067,7 @@ export const init = async (argv, overrides = {}) => {
 
 /**
  * The JSON document (docs/init.md): the error document when `init` stopped before it inspected
- * anything, otherwise the whole run. Exported for its test.
+ * anything, or on a usage error found after it (#1879), otherwise the whole run. Exported for its test.
  * @param {Report} rep @param {number} exitCode @param {string} release
  */
 export const document = (rep, exitCode, release) => {
