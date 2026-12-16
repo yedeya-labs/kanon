@@ -1,6 +1,8 @@
 // The status core's one way to read GitHub (project #1327, `[STAT-1]`): a reader its caller
 // passes in. The reader can ask three things, a REST `GET`, every page of a REST `GET`, and a
-// GraphQL query, and nothing else, so no code that reads through it can write.
+// GraphQL query, and nothing else, so no code that reads through it can write. A GraphQL
+// document holding a mutation or a subscription is refused before anything is sent (`writes`),
+// by `ghReader` and the hosted server's reader alike (#1894).
 //
 // THREE READERS, ONE CONTRACT. The CLI and the reconciler pass `ghReader()`, which runs
 // `gh api` with the person's or the App's own credential. The hosted server passes one over
@@ -57,6 +59,20 @@ const restRead = (path) => `GET ${path}`;
 /** A GraphQL read's short name: the query's own name, or its first field. @param {string} query */
 export const graphqlRead = (query) => `GraphQL ${/query\s+(\w+)/.exec(query)?.[1] ?? /{\s*(\w+)/.exec(query)?.[1] ?? 'query'}`;
 
+/**
+ * A GraphQL document that would write or subscribe: an operation definition, at the document's
+ * top level, that isn't a query. Every definition but the first follows a `}`, so a mutation or
+ * subscription starts the document or follows a `}`, with only ignored tokens between: white
+ * space, line ends, commas and the byte-order mark (`\s` holds all but the comma). Strings and
+ * comments are dropped first, as GraphQL reads them, so a word inside one doesn't count: a block
+ * string's escaped `\"""` doesn't end it, and a comment ends at `\n` or `\r`.
+ * @param {string} query
+ */
+export const writes = (query) => /(^|\})[\s,]*(mutation|subscription)\b/.test(String(query).replace(/"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n\r])*"|#[^\n\r]*/g, ''));
+
+/** Why a reader refuses a document `writes` matches, before it sends anything. */
+export const WRITES_NOTHING = 'the status core writes nothing: a GraphQL document it sends holds only queries';
+
 /** A rate limit, as GitHub words one in a REST message or a GraphQL error. */
 export const RATE_LIMITED = /rate limit|RATE_LIMITED|abuse detection/i;
 
@@ -88,6 +104,7 @@ export function ghReader({ run = ghApi } = {}) {
     get: (path) => call(restRead(path), ['api', path]),
     pages: (path) => call(restRead(path), ['api', '--paginate', '--slurp', path]),
     graphql: (query, variables = {}) => {
+      if (writes(query)) throw new Error(WRITES_NOTHING);
       const body = /** @type {{ data?: unknown, errors?: Array<{ message?: string }> }} */ (call(graphqlRead(query), ['api', 'graphql', '--input', '-'], JSON.stringify({ query, variables })));
       if (body?.errors?.length) throw new ReadError(graphqlRead(query), body.errors.map((e) => e?.message ?? 'an error').join('; '));
       return body?.data;

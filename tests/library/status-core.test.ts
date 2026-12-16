@@ -98,6 +98,33 @@ describe('the status core reads through its reader alone', () => {
     expect(out.lanes.callers.map((c: Any) => [c.file, c.failures.map((f: Any) => f.class)])).toEqual([['review.yml', ['real', 'infra']]]);
     expect(readdirSync(dir), 'nothing left behind').toEqual([]);
   });
+
+  it('[STAT-1] ghReader refuses a GraphQL mutation or subscription before it runs `gh`, as the hosted reader does (#1894)', async () => {
+    const runs: string[][] = [];
+    const reader = ghReader({ run: (args: string[]) => { runs.push(args); return JSON.stringify({ data: {} }); } });
+    // The hosted reader's cases (#1422): every ignored token between one definition's `}` and
+    // the next, and a block string's escaped `\"""`, which doesn't end the string.
+    for (const doc of [
+      'mutation Merge { mergePullRequest(input: {}) { clientMutationId } }',
+      '  subscription S { x }',
+      'query A { a } mutation B { b }',
+      'fragment F on Mutation { a },mutation { ...F }',
+      'query A { a } , , mutation B { b }',
+      '{ a },subscription S { x }',
+      'query A { a } # note\nmutation B { b }',
+      'query A { a } # note\rmutation B { b }',
+      '\uFEFFmutation B { b }',
+      'query A { a(s: """x\\""" """) } mutation B { b(s: """ """) }',
+    ]) {
+      await expect(Promise.resolve().then(() => reader.graphql(doc)), JSON.stringify(doc)).rejects.toThrow(/writes nothing/);
+    }
+    expect(runs, 'a refused document runs nothing').toEqual([]);
+    // A query is sent, whatever its strings and comments say.
+    for (const doc of ['query A { a(s: "} mutation B") }', 'query A { a } # } mutation B', 'query A { a }, query B { b }', 'fragment F on Mutation { a } query { ...F }']) {
+      await reader.graphql(doc);
+    }
+    expect(runs).toEqual(Array(4).fill(['api', 'graphql', '--input', '-']));
+  });
 });
 
 describe('the declarations come from the default branch', () => {
