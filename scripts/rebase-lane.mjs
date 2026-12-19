@@ -320,6 +320,25 @@ const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignor
 const ghJson = (args) => JSON.parse(gh(args));
 
 /**
+ * Every commit status of a head, newest first, or `null` on a failed read or an answer that
+ * is not a list of pages, which `ineligible` refuses. Every page, as the merge gate and
+ * `kanon status --pr` read it (kanon#1896): one page of 100 drops the oldest, the implementer
+ * status among them.
+ *
+ * @param {(args: string[]) => any} json one parsed `gh` read
+ * @param {string} repo @param {string} sha
+ * @returns {any[] | null}
+ */
+export function readHeadStatuses(json, repo, sha) {
+  try {
+    const pages = json(['api', '--paginate', '--slurp', `repos/${repo}/commits/${sha}/statuses?per_page=100`]);
+    return Array.isArray(pages) && pages.every(Array.isArray) ? pages.flat() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Is this job, by the name the jobs API gives it, one of the lane's jobs for PR `n`?
  *
  * ANY SEGMENT. The lane's own file names its matrix job `resolve (<n>)`. Called from an
@@ -363,11 +382,7 @@ function main() {
   // (the only kind it is asked about). `null` on a failed read, which refuses.
   for (const pr of prs) {
     if (conflictState(pr) !== 'conflicting') continue;
-    try {
-      pr.headStatuses = ghJson(['api', `repos/${REPO}/commits/${pr.headRefOid}/statuses?per_page=100`]);
-    } catch {
-      pr.headStatuses = null;
-    }
+    pr.headStatuses = readHeadStatuses(ghJson, REPO, pr.headRefOid);
   }
 
   // ONE comment read per PR, shared by both questions below.
