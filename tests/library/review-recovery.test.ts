@@ -9,6 +9,7 @@ const {
 } = await import('../../scripts/review-recovery.mjs');
 const { reviewAttempts, reviewRunsFor } = await import('../../scripts/review-run-evidence.mjs');
 const { CONFLICT_WHY } = await import('../../scripts/conflict-state.mjs');
+const { RETRY_STEPS } = await import('../../scripts/lib/protocol-spellings.mjs');
 import { ROOT } from './helpers/adopter.js';
 
 /**
@@ -555,5 +556,57 @@ describe('a held project takes no actions, from this lane either (K-AGENT-32, ka
     const src = readFileSync(join(ROOT, 'scripts/review-recovery.mjs'), 'utf8');
     const main = src.slice(src.indexOf('function main()'));
     expect(main).toContain('heldBy: projectHoldReader({ json: ghJson })');
+  });
+});
+
+/**
+ * #1898 — `K-MERGE-14` bounds the review re-request at once per head commit, and this
+ * recovery re-applies the label a second time on a head whose only attempt died of its
+ * cause (RA-2519). The behaviour is deliberate, so the rule states it: these tests hold the
+ * rule's text to the count the recovery takes, and to the causes `lane-retry.mjs` retries.
+ */
+describe('K-MERGE-14 states the bound this recovery applies (#1898)', () => {
+  const chapter = readFileSync(join(ROOT, 'rulebook/04-review-and-merge.md'), 'utf8');
+  const start = chapter.indexOf('### `K-MERGE-14`');
+  const section = chapter.slice(start, chapter.indexOf('\n### ', start + 1));
+  const ruleLine = section.split('\n').find((l) => l.startsWith('**Rule.**')) ?? '';
+
+  it('reads the rule it holds', () => {
+    // A moved heading must fail here, never pass the checks below on an empty string.
+    expect(start).toBeGreaterThan(-1);
+    expect(ruleLine).toContain('once per head commit');
+  });
+
+  it('re-applies the label at most twice on one head: once, then once more after a retryable death', () => {
+    const LEAD = 'example-lead';
+    const retryable = () => ({ classification: 'unreachable', at: ago(4.5) });
+    const tick = (runs: unknown[]) => reviewRecovery([pr()], {
+      runsFor: () => runs, ciSettled: () => true, heldBy: () => null,
+      evidenceOf: retryable, retryHours: HOURS, now: NOW, hours: HOURS,
+    });
+    expect(tick([]).churn).toHaveLength(1);
+    const first = run({ actor: LEAD, event: 'pull_request_target', conclusion: 'failure' });
+    const again = tick([first]);
+    expect(again.churn).toHaveLength(1);
+    expect(again.churn[0].retry).toBeTruthy();
+    const second = run({ actor: LEAD, event: 'pull_request_target', conclusion: 'failure' });
+    expect(tick([second, first]).churn).toEqual([]);
+  });
+
+  it('and the rule says so: once more after a cool-down, and a second failed attempt is only reported', () => {
+    expect(ruleLine).toContain('the label is re-applied once more, after a cool-down long enough for the cause to clear');
+    expect(ruleLine).toContain('A second failed attempt on the head is reported and never re-requested');
+  });
+
+  it('names every cause the retry accepts, so a new one changes the rule too', () => {
+    // `RETRY_STEPS` holds the classifier's retryable classes; `no_verdict` is the review
+    // lane's own (`NO_VERDICT_STEP` in `lane-retry.mjs`).
+    const named: Record<string, string> = {
+      unreachable: 'the model could not be reached',
+      api_error: 'the model failed part-way through',
+      no_verdict: 'the run ended without a verdict',
+    };
+    expect(Object.keys(named).sort()).toEqual([...Object.keys(RETRY_STEPS), 'no_verdict'].sort());
+    for (const phrase of Object.values(named)) expect(ruleLine).toContain(phrase);
   });
 });
