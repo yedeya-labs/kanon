@@ -6,7 +6,7 @@ import { ROOT } from './helpers/adopter.js';
 const {
   COMMENTS_JQ, HELD_LABEL, IMPLEMENTER_LOGIN, MAX_PER_RUN, PIPELINE_LABELS, PR_FIELDS, SETTLE_PAUSE_MS, SETTLE_READS,
   attemptComment, attempted, attemptsIn, implementerBodies, ineligible, isResolveJob, marker, rebaseDecision, report,
-  runMarker, settledPrs,
+  readHeadStatuses, runMarker, settledPrs,
 } = await import('../../scripts/rebase-lane.mjs');
 import { parseCondition } from '../unit/helpers/job-condition.js';
 const { ConflictFieldsUnread } = await import('../../scripts/conflict-state.mjs');
@@ -116,6 +116,35 @@ describe('whose branches reach the agent at all', () => {
   it('reports the MOST SPECIFIC reason when several apply', () => {
     const out = decide([pr({ isDraft: true, labels: ['agent:implement', HELD_LABEL] })]);
     expect(out.noted[0].why).toContain(HELD_LABEL);
+  });
+});
+
+describe('the head\'s statuses are read on every page (kanon#1896)', () => {
+  // Newest first: a hundred later statuses from other contexts push the stamp to page 2.
+  const noise = Array.from({ length: 100 }, (_, i) => ({ context: `ci/other-${i}`, state: 'success', creator: { login: 'someone' } }));
+  /** A parsed `gh` read that answers as the real one: one page unless asked for every page, slurped. */
+  const pages = (p1: unknown, p2: unknown) => {
+    const calls: string[][] = [];
+    const json = (args: string[]) => {
+      calls.push(args);
+      if (args.includes('--paginate') && args.includes('--slurp')) return [p1, p2];
+      if (args.includes('--paginate')) throw new SyntaxError('Unexpected non-whitespace character after JSON');
+      return p1;
+    };
+    return { json, calls };
+  };
+
+  it('finds the implementer status past the first page, so the PR is handed over', () => {
+    const { json, calls } = pages(noise, STAMPED);
+    const headStatuses = readHeadStatuses(json, 'o/r', HEAD);
+    expect(calls[0]).toContain('--paginate');
+    expect(headStatuses).toHaveLength(101);
+    expect(decide([pr({ headStatuses })]).resolve).toHaveLength(1);
+  });
+
+  it('carries a page that is not a list, or a failed read, as unread', () => {
+    expect(readHeadStatuses(pages(STAMPED, { message: 'Not Found' }).json, 'o/r', HEAD)).toBeNull();
+    expect(readHeadStatuses(() => { throw new Error('HTTP 403'); }, 'o/r', HEAD)).toBeNull();
   });
 });
 
