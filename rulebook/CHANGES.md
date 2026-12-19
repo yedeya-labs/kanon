@@ -192,7 +192,7 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 
 ## `K-MERGE-14`
 
-- **2026-12-19.** The rule states the one exception to its bound of a re-request per head commit, which the recovery already applied: when the head's only review attempt died of a cause outside the change (the model unreachable or failing part-way, or the run ending without a verdict), the label is re-applied once more after a cool-down, and a second failed attempt is reported. The Why says why one more attempt, and why no more. [#1898](https://github.com/yedeya-labs/kanon/issues/1898)
+- **2026-12-19.** The rule states the one exception to its bound of a re-request per head commit, which the recovery already applied: when the head's only review attempt died of a cause outside the change (the model unreachable or failing part-way, or the run ending without a verdict), the recovery re-applies the label for one more attempt after a cool-down, and reports a second failed attempt rather than re-requesting it. It also states the dispatch sweep's re-ask as a second re-request path: a head with no verdict is re-asked once more whatever its earlier runs did, bounded by a marker. The Why says why one more attempt, why the recovery takes no more, and why the sweep re-asks. [#1898](https://github.com/yedeya-labs/kanon/issues/1898)
 
 ## `K-MERGE-15`
 

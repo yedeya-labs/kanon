@@ -593,9 +593,18 @@ describe('K-MERGE-14 states the bound this recovery applies (#1898)', () => {
     expect(tick([second, first]).churn).toEqual([]);
   });
 
-  it('and the rule says so: once more after a cool-down, and a second failed attempt is only reported', () => {
-    expect(ruleLine).toContain('the label is re-applied once more, after a cool-down long enough for the cause to clear');
-    expect(ruleLine).toContain('A second failed attempt on the head is reported and never re-requested');
+  it('and the rule says so: one more attempt after a cool-down, and the recovery only reports a second failure', () => {
+    expect(ruleLine).toContain('the recovery re-applies the label for one more attempt, after a cool-down long enough for the cause to clear');
+    expect(ruleLine).toContain('reports a second failed attempt on the head rather than re-requesting it');
+  });
+
+  it('and names the dispatch sweep\'s re-ask, which re-requests whatever the earlier runs did, as the other path', () => {
+    // `review-reask.mjs` counts no finished run, so it can re-ask after the recovery's
+    // second failed attempt: the rule must not claim that head is never re-requested.
+    expect(ruleLine).toContain('a scheduled sweep re-asks a labelled head that still has no verdict');
+    expect(ruleLine).toContain('once more whatever its earlier runs did');
+    expect(ruleLine).toContain('so it never re-asks that head twice');
+    expect(ruleLine).not.toContain('never re-requested');
   });
 
   it('names every cause the retry accepts, so a new one changes the rule too', () => {
