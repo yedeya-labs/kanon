@@ -174,8 +174,8 @@ describe('an issue with a live run reads `running`, never `never-ran`, and is no
     expect(classify(parked, [], false, { now: SWEPT, lane: implement, liveRun }).state).toBe('parked');
   });
 
-  it('without a live run nothing changes, which is what an unread run list gives', () => {
-    expect(classify(issue, [], false, { now: SWEPT, lane: implement, liveRun: null }).state).toBe('never-ran');
+  it('without a live run nothing changes', () => {
+    expect(classify(issue, [], false, { now: SWEPT, lane: implement, liveRun: null })).toMatchObject({ state: 'never-ran', act: 'dispatch' });
   });
 
   it('the report names `running` and the run, apart from `never-ran`', () => {
@@ -183,6 +183,43 @@ describe('an issue with a live run reads `running`, never `never-ran`, and is no
     expect(text).toContain('| `running` (run 40168273113, in_progress) | — |');
     expect(text).toContain('**1 running**');
     expect(text).not.toContain('never-ran');
+  });
+});
+
+describe('an unread run list holds every issue the sweep would act on (kanon#1904, K-PRIN-10)', () => {
+  const at = (iso: string) => Date.parse(iso);
+  const sweepComment = (iso: string) => ({ login: 'example-lead', createdAt: iso, body: `${MARKER}\n${laneTag(implement)}\nRe-dispatching` });
+  const agent = (iso: string) => ({ login: AGENT_LOGIN, createdAt: iso, body: asAgent(AGENT_LOGIN, 'Plan: building it.') });
+  const human = (iso: string) => ({ login: 'maintainer', createdAt: iso, body: 'Go ahead.' });
+  const unread = { now: SWEPT, lane: implement, liveRun: null, runsUnread: true };
+
+  it('#1355 as the sweep met it, with the runs unread: still `never-ran`, and held, not dispatched', () => {
+    expect(classify(issue, [], false, unread)).toMatchObject({ state: 'never-ran', act: null, held: 'runs' });
+    // MUTATION: the same issue with the runs read and none going is dispatched.
+    expect(classify(issue, [], false, { ...unread, runsUnread: false })).toMatchObject({ state: 'never-ran', act: 'dispatch' });
+  });
+
+  it('every other reading a live run would have outranked is held too: `answered`, `ran-empty`, `too-big`, `exhausted`', () => {
+    const answered = [agent('2026-10-24T10:00:00Z'), human('2026-10-25T06:00:00Z')];
+    expect(classify(issue, answered, false, unread)).toMatchObject({ state: 'answered', act: null, held: 'runs' });
+    const spoke = [agent('2026-10-20T10:00:00Z')];
+    expect(classify(issue, spoke, false, { ...unread, emptyAt: at('2026-10-25T05:00:00Z') })).toMatchObject({ state: 'ran-empty', act: null, held: 'runs' });
+    const capped = { ...unread, exhaustedAt: at('2026-10-25T05:00:00Z'), labeledAt: at('2026-10-25T04:00:00Z') };
+    expect(classify(issue, [], false, capped)).toMatchObject({ state: 'too-big', act: null, held: 'runs' });
+    const spent = [sweepComment('2026-10-20T00:00:00Z'), sweepComment('2026-10-22T00:00:00Z')];
+    expect(classify(issue, spent, false, unread)).toMatchObject({ state: 'exhausted', act: null, held: 'runs' });
+  });
+
+  it('what acts on nothing is untouched, and carries no `held`', () => {
+    expect(classify(issue, [], true, unread)).toMatchObject({ state: 'has-pr', act: null });
+    expect(classify(issue, [], true, unread)).not.toHaveProperty('held');
+    expect(classify(issue, [agent('2026-10-20T10:00:00Z')], false, unread)).not.toHaveProperty('held');
+  });
+
+  it('the report says the issue is held, and why', () => {
+    const { text } = renderReport([classify(issue, [], false, unread)], { apply: false });
+    expect(text).toContain('| `never-ran` | held (run list unread) |');
+    expect(text).not.toContain('| dispatch |');
   });
 });
 
@@ -275,10 +312,11 @@ describe('the sweep, run end to end, holds an issue whose run is going', SPAWNS,
     expect(sweep(page('Another issue'), { event: 'issue_comment', comments }).summary).toContain('| `answered` | dispatch |');
   });
 
-  it('a failed read of the runs is said, on the run and in the summary, and classifies as before', () => {
+  it('a failed read of the runs is said, on the run and in the summary, and holds the issue it would dispatch (kanon#1904)', () => {
     const r = sweep(null);
     expect(r.out).toContain('::warning title=qa-dispatch-sweep::Could not read the queued and in-progress runs');
     expect(r.summary).toContain('Could not read the queued and in-progress runs');
-    expect(r.summary).toContain('| `never-ran` | dispatch |');
+    expect(r.summary).toContain('| `never-ran` | held (run list unread) |');
+    expect(r.summary).not.toContain('| `never-ran` | dispatch |');
   });
 });

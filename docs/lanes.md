@@ -779,6 +779,8 @@ The Lead's dispatch sweep reconciles the two lanes that a label starts, implemen
 - **Without one**, it reads the lanes' run artifacts (each run of a Kanon lane uploads its telemetry row), and its summary says so. Your repository's artifact retention caps how far back that reaches, and when it is shorter than the 14 days the summary says how much of the window it covered. Settings, Actions, General, "Artifact and log retention" sets it.
 - **A read that fails** charges every dispatch, and the summary's line says why.
 
+**A read of the runs under way, or of a capped issue's label events, that fails holds the issue** ([#1904](https://github.com/yedeya-labs/kanon/issues/1904), `K-PRIN-10`). Without the runs, an issue whose run is still going reads as one whose run never happened, so that run the sweep neither re-dispatches nor stops any issue, and warns. Without the label events, it can't tell a re-run someone started from a run that hit its cap, so it neither stops nor re-dispatches that issue, and warns. Each held issue's row says `held` and names the read.
+
 It needs the Author App (the Lead's), with `Issues: write`, `Pull requests: read` and `Actions: read` on the installation. Until the App's secrets are set, the sweep skips with a warning instead of going red.
 
 **It re-asks a review that never landed** ([#1197](https://github.com/yedeya-labs/kanon/issues/1197)). CI's completion starts the review lane once per head, and a run dropped on the way leaves the pull request labelled, green and unreviewed, with nothing to say so. So on the same run the sweep re-asks the review of each open pull request that carries `review:please` and:
