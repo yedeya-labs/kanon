@@ -436,6 +436,8 @@ describe("kanon doctor's deploy checks (plan 0010 §12, D7)", () => {
       for (const f of missing) {
         expect(f.blocking).toBe(false);
         expect(f.message).toContain('no-environments');
+        // The note names what the fallback weakens in the lane, the supersede check among it (kanon#1877).
+        expect(f.message).toMatch(/supersede check can't refuse an older release/);
       }
       const reviewers = await check(files(TWO, { fallback: 'no-reviewers' }), github({ envs: envs({ production: null }) }));
       expect(finding(reviewers, 'deploy.environment-missing').blocking).toBe(true);

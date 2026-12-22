@@ -194,7 +194,7 @@ describe('the Merger reads the bodies its markers ride on', () => {
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
-  *"/reviews"*)         printf '%s' '${JSON.stringify(reviews)}' ;;
+  *"/reviews"*)         printf '%s' '${JSON.stringify([reviews])}' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
   "run list"*)          printf '%s' '[]' ;;
 esac

@@ -510,6 +510,30 @@ describe('the supersede check (plan 0010 §3)', () => {
     expect(sup('release', [{ id: 3, sha: OLDER, state: 'success' }, { id: 1, sha: SHA, state: 'success' }], 'behind')).toMatchObject({ ok: true, redeploy: true });
   });
 
+  // Under `no-environments` the job sets no environment, so GitHub records no deployment for it
+  // to read (plan 0010 §13, kanon#1877). The check can't hold there, and says so, rather than
+  // reporting "no earlier successful deploy" as if it had looked. It reads no deployment either:
+  // any it found would predate the marker, not be the environment's last deploy.
+  it("says it can't hold under the `no-environments` marker, and reads no deployment", () => {
+    const calls: string[] = [];
+    const listed = deployments([{ id: 1, sha: OLDER, state: 'success' }], 'ahead');
+    const api = (path: string) => { calls.push(path); return listed(path); };
+    const r = supersede({ repo: REPO, environment: 'staging', sha: SHA, trigger: 'release', fallback: 'no-environments', api });
+    expect(r).toMatchObject({ ok: true, refusal: null, redeploy: false, rollback: false });
+    expect(r.message).toContain('no-environments');
+    expect(r.message).toMatch(/can't refuse an older release/);
+    expect(calls).toEqual([]);
+    // `no-reviewers` keeps its environments and their deployments, so the check holds there.
+    const held = supersede({ repo: REPO, environment: 'production', sha: SHA, trigger: 'release', fallback: 'no-reviewers', api: listed });
+    expect(held).toMatchObject({ ok: false, refusal: 'superseded' });
+  });
+
+  it('is handed the fallback marker by the `deploy` job\'s check', () => {
+    const r = deployCheck({ GITHUB_REPOSITORY: REPO, GITHUB_EVENT_NAME: 'release', ENVIRONMENT: 'staging', SHA, FALLBACK: 'no-environments', ROLE: 'pre-production' }, { api: () => { throw new Error('no API call expected'); } });
+    expect(r).toMatchObject({ ok: true, code: '' });
+    expect(r.message).toContain('no-environments');
+  });
+
   describe('reads deployments past the first page until it finds a success (#1878)', () => {
     const LIST = `repos/${REPO}/deployments?environment=production&per_page=100`;
     const FAILED = 'c'.repeat(40);

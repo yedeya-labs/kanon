@@ -198,6 +198,7 @@ const jq = args.includes('--jq') ? args[args.indexOf('--jq') + 1] : null;
 const out = (s) => process.stdout.write(s);
 const json = (v) => out(JSON.stringify(v));
 const lines = (vs) => out(vs.map((v) => v + '\n').join(''));
+const paged = (vs) => (args.includes('--slurp') ? [vs] : vs);
 // The rebase lane's read, COMMENTS_JQ: each body with its author, a bot's as GraphQL spells it.
 if (args[0] === 'pr' && args[1] === 'view' && args.includes('comments')) json(w.comments.map((c) => ({ login: c.login.replace(/\[bot\]$/, ''), body: c.body })));
 else if (args[0] === 'pr' && args[1] === 'view') json(w.meta);
@@ -205,8 +206,9 @@ else if (args[0] === 'run' && args[1] === 'list') json(w.failedRuns);
 else if (args[0] === 'api' && args[1] === 'graphql') json(w.queueNode);
 else if (all.includes('/pulls/' + w.number + '/files') && jq === '.[].filename') lines(w.files.map((f) => f.filename));
 else if (all.includes('/pulls/' + w.number + '/files')) lines(w.files.map((f) => JSON.stringify([f.filename, f.patch ?? null, f.changes ?? 0])));
-else if (all.includes('/pulls/' + w.number + '/reviews')) json(w.reviewsRest);
-else if (all.includes('/statuses')) json(w.statuses.map((s) => ({ context: s.context, state: s.state, creator: { login: s.creator } })));
+// --paginate --slurp answers an array of pages, as the merge gate reads both listings (kanon#1896).
+else if (all.includes('/pulls/' + w.number + '/reviews')) json(paged(w.reviewsRest));
+else if (all.includes('/statuses')) json(paged(w.statuses.map((s) => ({ context: s.context, state: s.state, creator: { login: s.creator } }))));
 else if (all.includes('/issues?per_page=1')) out('1\n');
 else if (all.includes('/issues/' + w.number + '/events')) lines(w.events.filter((e) => e.event === 'labeled' && e.label === 'needs:human').map((e) => e.actor));
 else if (all.includes('/issues/' + w.number + '/comments') && jq.includes('at:')) lines(w.comments.map((c) => JSON.stringify({ login: c.login, body: c.body, at: c.at })));
