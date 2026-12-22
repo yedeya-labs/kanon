@@ -944,7 +944,7 @@ Its caller:
 
 ## The Overseer
 
-The Overseer is optional. It audits your pipeline once a week from the aggregate: precision per signal, follow-up leakage, backlog dynamics, the QA store's runs and coverage, workflow history, the cost trend and the prompt-cache facts where your repository sends telemetry, and the capability ledger where your adoption record turns the capability watch on (`K-SELF-9`). It keeps one rolling audit issue, titled `[pipeline] audit-summary — Overseer audit #N`, and closes the one before it (`K-SELF-11`). Say whether you install it with one bullet under `## Choices` in your adoption record (`K-LAYOUT-10`):
+The Overseer is optional. It audits your pipeline once a week from the aggregate: precision per signal, follow-up leakage, backlog dynamics, the QA store's runs and coverage, workflow history, the cost trend and the prompt-cache facts where your repository sends telemetry, and the capability ledger where your adoption record turns the capability watch on (`K-SELF-9`). It keeps one rolling audit issue, titled `[pipeline] audit-summary — Overseer audit #N`, and closes the one before it (`K-SELF-11`). An audit over GitHub's size limit for one issue keeps its largest sections in comments on that issue. Say whether you install it with one bullet under `## Choices` in your adoption record (`K-LAYOUT-10`):
 
 ```markdown
 - **Overseer:** `installed`

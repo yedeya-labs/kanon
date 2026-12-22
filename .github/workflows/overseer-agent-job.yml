@@ -404,7 +404,8 @@ jobs:
               the block, so it counts. The audit you need is almost always CLOSED, because
               each audit closes the one before it. Use
               `gh search issues --repo ${{ github.repository }} "audit-summary in:title" --limit 30 --sort created --order desc --json number,state,title,createdAt,body --jq '[.[] | select(.body|test("(^|\r?\n)[^A-Za-z0-9\n]*Watermark[^A-Za-z0-9\n:]*:"))][0] | {number,state,createdAt}'`
-              then READ THAT ISSUE for its `Capability watch:` line (due test) and its
+              then READ THAT ISSUE, WITH ITS COMMENTS (an audit too long for one issue goes on
+              in them), for its `Capability watch:` line (due test) and its
               `Ledger delta` (watermark and dispositions). The query selects on the
               `Watermark:` LINE, whatever decorates it, and lets the ladder below judge the
               value. A null `number` means no audit has ever carried one: take the "first
@@ -490,8 +491,9 @@ jobs:
               delta's value VERBATIM, or the seed on a first run. On every path that prints
               `ran, through`, this line MUST equal that version. Then every disposition
               reached this run that is not yet in the ledger's table: carry the previous
-              delta's dispositions forward verbatim and add yours; write `none` when there
-              is none.
+              delta's dispositions forward verbatim, EXCEPT those the ledger already holds (a
+              row of its table, or a delta its text says is folded in), and add yours; write
+              `none` when there is none.
               A standalone capability issue is the ESCALATION, and needs ALL of: it maps to a
               named gap in this audit's findings; two consecutive capability sections carry
               it as `pending — first sighting`; `gh search issues` finds no open match, on
