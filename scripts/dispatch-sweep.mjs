@@ -1584,8 +1584,8 @@ export function liveRunsByIssue(runs, issues, lane, { now = Date.now(), hours = 
 }
 
 /** Reads the repository's live runs fired by each of `LIVE_RUN_EVENTS`, every page of each live
- *  status; `null` when any read fails, which the sweep warns about and classifies as before
- *  kanon#1410. INJECTABLE. Needs `actions: read`, which the sweep's token holds. */
+ *  status; `null` when any read fails, which the sweep warns about and HOLDS every issue it
+ *  would act on (kanon#1904). INJECTABLE. Needs `actions: read`, which the sweep's token holds. */
 export function makeLiveRunsReader({ json = ghJson, onPage = () => {} } = {}) {
   return () => {
     try {

@@ -210,7 +210,7 @@ describe('an unread run list holds every issue the sweep would act on (kanon#190
     expect(classify(issue, spent, false, unread)).toMatchObject({ state: 'exhausted', act: null, held: 'runs' });
   });
 
-  it('what acts on nothing is untouched, and a held verdict is no stop for the breaker to count', () => {
+  it('what acts on nothing is untouched, and carries no `held`', () => {
     expect(classify(issue, [], true, unread)).toMatchObject({ state: 'has-pr', act: null });
     expect(classify(issue, [], true, unread)).not.toHaveProperty('held');
     expect(classify(issue, [agent('2026-10-20T10:00:00Z')], false, unread)).not.toHaveProperty('held');
