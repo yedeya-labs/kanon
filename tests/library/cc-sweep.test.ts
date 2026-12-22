@@ -100,7 +100,7 @@ describe('fleetConfig', () => {
     // A regex that silently matched nothing would make the snapshot look like an empty fleet.
     expect(lines.length).toBeGreaterThanOrEqual(12);
     expect(lines.some((l) => l.startsWith('agent-review.yml') && /model=claude-opus-5/.test(l))).toBe(true);
-    expect(lines.some((l) => l.startsWith('agent-overseer.yml') && /model=claude-fable-5-1/.test(l))).toBe(true);
+    expect(lines.some((l) => l.startsWith('agent-overseer.yml') && /model=claude-fable-5-2/.test(l))).toBe(true);
     // A lane's agent job runs in workflows the lane calls (kanon#279): read as the lane's arm,
     // never as an arm of its own, or the snapshot lists every arm twice under two names.
     expect(lines.filter((l) => /^\S+-(run|agent-job)\.yml/.test(l))).toEqual([]);
@@ -115,7 +115,7 @@ describe('fleetConfig', () => {
       writeFileSync(join(dir, 'wf', 'ci.yml'), 'jobs: {}\n');
       const lines = fleetConfig(join(dir, 'wf'));
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatch(/^agent-overseer\.yml\s+model=claude-fable-5-1 effort=high max-turns=80 autocompact=- \(x2\)$/);
+      expect(lines[0]).toMatch(/^agent-overseer\.yml\s+model=claude-fable-5-2 effort=high max-turns=80 autocompact=- \(x2\)$/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
