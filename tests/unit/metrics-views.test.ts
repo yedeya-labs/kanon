@@ -125,6 +125,8 @@ describe('the secondary measures beside cost (§2.2)', () => {
     const at = '2026-10-12T00:00:00Z';
     const of = (model: string, when = at) => { const p = priceOf(model, when); return p && { input: p.input, cacheRead: p.cacheRead }; };
     expect(of('claude-fable-5-1')).toEqual({ input: 10, cacheRead: 0.25 });
+    // Read from the page on 2026-12-22.
+    expect(of('claude-fable-5-2')).toEqual({ input: 8, cacheRead: 0.2 });
     expect(of('claude-opus-5-5')).toEqual({ input: 4, cacheRead: 0.2 });
     expect(of('claude-opus-5')).toEqual({ input: 5, cacheRead: 0.5 });
     expect(of('claude-sonnet-5')).toEqual({ input: 2, cacheRead: 0.2 });

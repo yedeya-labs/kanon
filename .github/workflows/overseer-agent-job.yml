@@ -513,7 +513,7 @@ jobs:
             headings itself, so do not write them. Write the report LAST, once the audit is
             done.
           claude_args: |
-            --model claude-fable-5-1
+            --model claude-fable-5-2
             --effort high
             --max-turns 80
             --max-budget-usd 35
@@ -539,7 +539,7 @@ jobs:
           classify: "false"
           execution_file: ${{ steps.agent.outputs.execution_file }}
           claude_args: |
-            --model claude-fable-5-1
+            --model claude-fable-5-2
             --effort high
             --max-turns 80
             --max-budget-usd 35

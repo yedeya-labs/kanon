@@ -42,6 +42,8 @@
  * @type {readonly Readonly<Price>[]}
  */
 export const PRICES = Object.freeze([
+  // Read on the pricing page on 2026-12-22.
+  { model: 'claude-fable-5-2', from: '2026-09-04', input: 8, cacheRead: 0.2 },
   { model: 'claude-fable-5-1', from: '2026-09-04', input: 10, cacheRead: 0.25 },
   { model: 'claude-fable-5', from: '2026-09-04', input: 10, cacheRead: 1 },
   { model: 'claude-opus-5-5', from: '2026-09-04', input: 4, cacheRead: 0.2 },
