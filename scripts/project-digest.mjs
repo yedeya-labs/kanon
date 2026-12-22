@@ -253,6 +253,8 @@ export function stopReason(body, max = 80) {
  *  - a human parked it with `qa:needs-info`         → `needs-info`
  *  - it carries `decision:needed`, which the lanes   → `decision-held`: waiting on a person's
  *    refuse (kanon#1594)                              decision, never a stalled dispatch (kanon#1657)
+ *  - a person reserved it with `qa:human-action`     → nothing (`null`): it is theirs, never
+ *    (kanon#1903)                                     dispatched, so never a stall
  *
  * So a bail never clears a bail once it is stale, and
  * the reported wait comes from the Implementer's last comment rather than `updatedAt`,
@@ -261,7 +263,7 @@ export function stopReason(body, max = 80) {
  * @param {{comments?: {login?: string|null, body?: string|null, createdAt?: string}[],
  *          labels?: string[], hasPr?: boolean, prConflicting?: boolean, ageDays?: number,
  *          now?: Date}} input
- * @returns {{disposition: 'conflicting'|'building'|'authorised'|'bail'|'stall'|'dispatched'|'human-held'|'needs-info'|'decision-held',
+ * @returns {{disposition: 'conflicting'|'building'|'authorised'|'bail'|'stall'|'dispatched'|'human-held'|'needs-info'|'decision-held'|null,
  *            waitedDays: number, reason?: string, unmarked?: number}}
  */
 export function classifyDispatch({ comments = [], labels = [], hasPr = false, prConflicting = false, ageDays = 0, now = new Date() }) {
@@ -295,6 +297,10 @@ function dispositionOf(v, { conversation, lastAgent, waitedDays, ageDays, quiet 
   switch (v.state) {
     case 'parked': return { disposition: 'needs-info', waitedDays: ageDays };
     case 'human-held': return { disposition: 'human-held', waitedDays: ageDays };
+    // `qa:human-action` (kanon#1903): a person's item, never dispatched, so nothing to say —
+    // the same as a member carrying it without `agent:implement`. Not `stall`, which would
+    // send the reader to re-dispatch the item the person is building.
+    case 'reserved': return { disposition: null, waitedDays: ageDays };
     // The sweep holds it, and both lanes refuse it, until a person records the decision and
     // removes the label (kanon#1594): a stall would send the reader to re-dispatch it (kanon#1657).
     case 'decision-held': return { disposition: 'decision-held', waitedDays: ageDays };
