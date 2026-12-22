@@ -62,6 +62,22 @@ describe('kanon#621: agent-run keeps every command in the foreground', () => {
   });
 });
 
+/**
+ * kanon#1747: `claude-code-action` v1.0.296 denies interpreters, package managers and shells on a
+ * pull request event whose author is a bot, over the lane's own `--allowedTools`. The Implementer's
+ * pull requests are a bot's, so its revise and rebase lanes could not run the gates. The Owner
+ * turned that off (2026-12-22). The action's refusal of a fork's event stays on.
+ */
+describe('kanon#1747: agent-run settles what the action restricts on a pull request event', () => {
+  it('lets the lanes run the gates on a bot\'s pull request, as the exact string the action reads', () => {
+    expect(agent.with?.restrict_untrusted_prs).toBe('false');
+  });
+
+  it('never opts in to a fork\'s pull request', () => {
+    expect(agent.with).not.toHaveProperty('allow_fork_prs');
+  });
+});
+
 describe('kanon#621: agent-run tells the agent its session ends when it stops', () => {
   it('appends the rule to the prompt, after what the lane wrote', () => {
     const out = withHeadless('Do the work.\n');

@@ -322,6 +322,16 @@ runs:
         # Permit bot-initiated runs (robustness — an issue may be labeled by a bot).
         # The label is the gate; the output is a PR a human must merge (the merge gate).
         allowed_bots: "*"
+        # OFF, BY THE OWNER'S DECISION (2026-12-22, #1747). By default, v1.0.296 of the action denies
+        # `node`, `npm`, `bash` and the like, whatever the lane's flags allow, on an event of a pull
+        # request whose author has no write access, and it counts every bot as such an author. The
+        # Implementer's pull requests are a bot's, so the revise and rebase lanes could not run the
+        # gates on what they commit. What bounds that code is Kanon's own: the membership gate
+        # (`K-AGENT-45`), the lanes' filters, which hand their agents no fork's head
+        # (`K-AGENT-48`), and the exposure `K-AGENT-50` accepts for these two lanes. The action's
+        # refusal of a fork's event (`allow_fork_prs`) stays on, at its default.
+        # `tests/unit/headless-run.test.ts` pins both.
+        restrict_untrusted_prs: "false"
         prompt: ${{ steps.prompt.outputs.text || inputs.prompt }}
         claude_args: |
           ${{ steps.turns.outputs.claude-args }}

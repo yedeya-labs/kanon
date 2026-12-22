@@ -18,6 +18,8 @@ In both, the pull request's code (its install scripts, its build and its tests) 
 - **The Author App's installation token**, which the agent comments and labels with. It reads your code and can't write it.
 - **The Claude token** (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` if you use one), which the agent runs on.
 
+`claude-code-action` can deny an agent `node`, `npm`, `bash` and similar commands on a bot's pull request, and does by default at the version Kanon pins. The Implementer's pull requests are a bot's, so Kanon turns that off (`restrict_untrusted_prs: "false"` in [`actions/agent-run`](actions/agent-run/action.yml), the Owner's decision of 2026-12-22): these two lanes have to run your gates. The action's refusal of pull requests from forks stays on.
+
 So code in that pull request that turns hostile, through a compromised dependency or a test written from injected text, could read either one while the job runs.
 
 ### Why it is accepted
