@@ -263,6 +263,26 @@ ${jobPerms}    steps:
     expect(r.status).toBe(EXIT.findings);
   });
 
+  it("[LANE-22] blocks on a malformed `Kanon upgrades:` choice, read by the lane's own reader, and passes a well-formed one", async () => {
+    for (const value of ['off', 'stable', 'candidates']) {
+      const good = healthyFiles();
+      good['docs/qa/adoption.md'] += `- **Kanon upgrades:** \`${value}\`\n`;
+      expect(ids(await run(checkout(good), fakeGitHub(), ['--json'])), value).toEqual([]);
+    }
+    for (const [bullet, message] of [
+      ['- **Kanon upgrades:** `latest`\n', /`Kanon upgrades` is `latest`; write `off`, `stable` or `candidates`/],
+      ['- **Kanon upgrades:** `stable`\n- **Kanon upgrades:** `stable`\n', /repeats `Kanon upgrades`/],
+    ] as const) {
+      const bad = healthyFiles();
+      bad['docs/qa/adoption.md'] += bullet;
+      const r = await run(checkout(bad), fakeGitHub(), ['--json']);
+      expect(ids(r)).toEqual(['declaration.malformed docs/qa/adoption.md']);
+      expect(r.json.findings[0].message).toMatch(message);
+      expect(r.json.findings[0].fix.text).toContain('- **Kanon upgrades:** `stable`');
+      expect(r.status).toBe(EXIT.findings);
+    }
+  });
+
   it('blocks on a mechanism marked not applicable without its reason, and passes one with it (K-ADOPT-9, K-LAYOUT-10, #1236)', async () => {
     const table = '## Mechanisms\n| Mechanism | Rules | Status |\n|---|---|---|\n| The sweep | `K-OBS-7` | not applicable |\n';
     const good = healthyFiles();

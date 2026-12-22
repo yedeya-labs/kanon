@@ -93,7 +93,7 @@ describe("this tree's credential-holding runs", () => {
     const node = pins.find((r) => r.file === 'actions/lane-check/lane-check.mjs');
     expect(node?.via.at(-1), 'lane-check.sh runs it as `node "$HERE/lane-check.mjs"`').toBe('actions/lane-check/lane-check.sh');
     const files = pins.map((r) => r.file);
-    for (const lib of ['capability-watch', 'declarations', 'deploy-declaration', 'digest-audience', 'exemptions', 'overseer-install', 'reference-deploy', 'upstream-findings']) {
+    for (const lib of ['capability-watch', 'declarations', 'deploy-declaration', 'digest-audience', 'exemptions', 'kanon-upgrades', 'overseer-install', 'reference-deploy', 'upstream-findings']) {
       expect(files, lib).toContain(`scripts/lib/${lib}.mjs`);
     }
   });

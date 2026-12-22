@@ -65,6 +65,7 @@ import { parseYaml } from './workflow-yaml.mjs';
 import { branchWorkflows, checkJobs, checkReporters, mergeQueueOn } from './check-reporters.mjs';
 import { LABEL as UPSTREAM_LABEL, parseUpstreamFindings, unsentMessage } from '../scripts/lib/upstream-findings.mjs';
 import { LEDGER as CAPABILITY_LEDGER, parseCapabilityWatch } from '../scripts/lib/capability-watch.mjs';
+import { EXAMPLE as UPGRADES_EXAMPLE, parseKanonUpgrades } from '../scripts/lib/kanon-upgrades.mjs';
 import { EXAMPLE as NOT_APPLICABLE_EXAMPLE, readMechanisms } from '../scripts/lib/mechanisms.mjs';
 import { DeclarationError, DEPLOY_HEADING, movedReferenceBullets, parseDeployDeclaration } from '../scripts/lib/deploy-declaration.mjs';
 import { parseTargets, TARGETS_VARIABLE, TargetsError } from '../scripts/lib/deploy-targets.mjs';
@@ -3497,6 +3498,13 @@ export const diagnose = async (deps, opts) => {
       parseCapabilityWatch(recordText);
     } catch (e) {
       find('declaration.malformed', ADOPTION_RECORD, /** @type {Error} */ (e).message, { text: 'Write it under ## Choices as `- **Capability watch:** `on`` or `off`, or remove it for Kanon\'s default, `off` (K-LAYOUT-10).' });
+    }
+    // ── Whether the upgrade lane carries each Kanon release here (`[LANE-22]`, project #1718) ──
+    // The lane's own parser, so doctor and the lane can't read the bullet two ways.
+    try {
+      parseKanonUpgrades(recordText);
+    } catch (e) {
+      find('declaration.malformed', ADOPTION_RECORD, /** @type {Error} */ (e).message, { text: `Write it under ## Choices as \`${UPGRADES_EXAMPLE}\`, or \`candidates\` or \`off\` in place of \`stable\`, or remove it, which is \`off\` (K-LAYOUT-10).` });
     }
     // ── The mechanisms that don't apply here, each with its reason (`K-ADOPT-9`, `K-LAYOUT-10`) ──
     // A row of `## Mechanisms` marked `not applicable` and the `## Choices` bullet that says why
