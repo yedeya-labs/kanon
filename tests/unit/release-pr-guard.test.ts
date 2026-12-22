@@ -58,9 +58,19 @@ describe('#73 the release workflow refuses a release PR that changes more than v
   });
 
   it('comments once per head: a re-run on the same stale head fails again without commenting again', () => {
-    const result = runGuard(responses({ files: stale, comments: [{ body: `<!-- kanon-release-pr-guard ${SHA} -->\nold` }] }));
+    const result = runGuard(responses({ files: stale, comments: [{ id: 10, user: { login: 'github-actions[bot]' }, body: `<!-- kanon-release-pr-guard ${SHA} -->\nold` }] }));
     expect(result.status).toBe(1);
     expect(result.posted).toEqual([]);
+  });
+
+  // #1872: the marker is invisible once rendered and the head SHA is public, so anyone who can
+  // comment can copy it. Only the guard's own comment is its verdict.
+  it("#1872 posts the refusal although someone else's comment holds the marker for the stale head", () => {
+    const forged = { id: 99, user: { login: 'someone' }, body: `<!-- kanon-release-pr-guard ${SHA} -->\nhi` };
+    const result = runGuard(responses({ files: stale, comments: [forged] }));
+    expect(result.status).toBe(1);
+    expect(result.posted).toHaveLength(1);
+    expect(result.comment).toContain(`<!-- kanon-release-pr-guard ${SHA} -->`);
   });
 
   // #1442: the guard comments only on a stale head, and release-please's next refresh usually
