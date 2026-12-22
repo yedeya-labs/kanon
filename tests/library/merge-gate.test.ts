@@ -1729,6 +1729,46 @@ describe('who owns a conflicting PR — the Merger or the rebase lane (RA-2218)'
     expect(v.why).toMatch(/could not be read/);
   });
 
+  describe('never re-dispatches review on a head the lane has tried (K-MERGE-11, kanon#1905)', () => {
+    // The cases above all carry the fixture's approved review on the head, so they never
+    // reached the review gates, which sit above the `merge-state` escalation. With CI on the
+    // head and no usable review, the Merger asked for a paid review of a head the conflict
+    // fix will replace, and the PR the lane could not fix never escalated.
+    const reviewerSaid = (state: string, extra: Record<string, unknown> = {}) =>
+      [{ state, sha: HEAD, author: 'example-reviewer[bot]', body: REVIEWER_HEADER, ...extra }];
+    const recovers: [string, Record<string, unknown>, string][] = [
+      ['no review on the head', { reviews: [] }, 'no-review-on-head'],
+      ['a stale review', { reviews: [{ ...reviewerSaid('APPROVED')[0], sha: OLD }] }, 'no-review-on-head'],
+      ['a mis-attributed review', { reviews: reviewerSaid('APPROVED', { reviewedSha: OLD }) }, 'review-misattributed'],
+      ['a COMMENTED verdict', { reviews: reviewerSaid('COMMENTED') }, 'comment-verdict'],
+    ];
+
+    it.each(recovers)('%s, still conflicting after the lane tried → `merge-state`', (_l, over, rule) => {
+      // The premise: off conflict, this PR is a review recover.
+      expect(mergeVerdict(pr(over)).rule, 'clear PR').toBe(rule);
+      for (const rebaseAttempted of [true, null]) {
+        const v = mergeVerdict(conflicting({ rebaseAttempted, ...over }));
+        expect(v.action, String(rebaseAttempted)).toBe('escalate');
+        expect(v.rule, String(rebaseAttempted)).toBe('merge-state');
+      }
+      // The stale-field case `conflictState` reads as conflicting is caught the same way.
+      const stale = mergeVerdict(pr({ mergeStateStatus: 'CLEAN', mergeable: 'CONFLICTING', rebaseAttempted: true, ...over }));
+      expect(stale.rule, 'stale CLEAN').toBe('merge-state');
+    });
+
+    it.each(recovers)('%s, while GitHub is still computing → waits, neither escalating nor re-reviewing', (_l, over) => {
+      const v = mergeVerdict(pr({ mergeStateStatus: 'UNKNOWN', mergeable: 'CONFLICTING', rebaseAttempted: true, ...over }));
+      expect(v.action).toBe('wait');
+      expect(v.rule).toBe('merge-state-unknown');
+    });
+
+    it('leaves a non-conflicting PR\'s review recover alone, `UNSTABLE` included', () => {
+      const v = mergeVerdict(pr({ mergeStateStatus: 'UNSTABLE', reviews: [], rebaseAttempted: true }));
+      expect(v.action).toBe('recover');
+      expect(v.rule).toBe('no-review-on-head');
+    });
+  });
+
   it.each([
     ['a human\'s branch', { author: 'some-person' }, 'not-the-implementer'],
     ['a draft', { isDraft: true }, 'draft'],
