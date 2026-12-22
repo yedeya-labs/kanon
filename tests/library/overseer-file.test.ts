@@ -7,6 +7,7 @@ import { kanonFileIn } from '../../scripts/lib/finding-rows.mjs';
 import { PIPELINE_MILESTONE } from '../../scripts/issue-triage-defaults.mjs';
 import {
   LABELS,
+  MAX_BODY,
   SUBJECTS,
   auditTitle,
   classify,
@@ -18,6 +19,7 @@ import {
   renderAudit,
   route,
   scrubContext,
+  splitAudit,
   upstreamChoice,
 } from '../../scripts/overseer-file.mjs';
 
@@ -270,6 +272,76 @@ describe('the watermark anchor stays the agent\'s (K-SELF-17)', () => {
   it('keeps the agent\'s own watermark line, so a real anchor is still one', () => {
     const body = renderAudit({ audit: '### Capability watch\nCapability watch: ran, through 2.1.300\n\nLedger delta — not yet folded in\nWatermark: 2.1.300\n', filed: [], held: [], upstream: [] });
     expect(ANCHOR.test(body)).toBe(true);
+  });
+});
+
+// kanon#1544: audit #15 was over GitHub's 65,536 characters, the create was refused, and the
+// report's artifact was then deleted, so the whole audit was lost.
+describe('an audit over GitHub\'s size limit', () => {
+  const GITHUB = 65_536;
+  const lines = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `- ${tag} ${i}: no current gap, ${'x'.repeat(80)}`);
+  const audit = (prose: number, ledger: number) => [
+    '## Progress since the prior audit', '', 'All quiet.', '', '## Workflow history', '', ...lines(prose, 'run'), '',
+    '### Capability watch', '', 'Capability watch: ran, through 2.1.347', '', 'Ledger delta — not yet folded in', '',
+    '```text', 'Watermark: 2.1.347', ...lines(ledger, 'row'), '```', ''].join('\n');
+  /** A `gh` that refuses a long body, as GitHub does. */
+  const strict = (text: string, failComments = false) => {
+    const fake = fakeGh([{ number: 7, title: auditTitle(3), state: 'OPEN' }]);
+    const log: string[] = [];
+    const gh = (args: string[], input?: string) => {
+      if ((input ?? '').length > GITHUB) throw new Error('GraphQL: Body is too long (maximum is 65536 characters) (createIssue)');
+      if (failComments && args[1] === 'comment' && args.includes('--body-file')) throw new Error('HTTP 502');
+      return fake.gh(args, input);
+    };
+    const code = fileAudit({ repo: 'o/r', text, agentOutcome: 'success', gh, log: (l) => log.push(l) });
+    const comments = fake.calls.filter((c) => c.args[1] === 'comment' && c.args.includes('--body-file'));
+    return { code, log, body: fake.created()[0]?.body ?? '', comments, calls: fake.calls };
+  };
+  const has = (text: string, line: string) => text.split('\n').includes(line);
+
+  it('leaves an audit that fits as it is, with no comment', () => {
+    const body = 'x'.repeat(MAX_BODY);
+    expect(splitAudit(body)).toEqual({ body, comments: [] });
+    expect(strict(report([], audit(5, 5))).comments).toEqual([]);
+  });
+
+  it.each([['the prose', 900, 50], ['the ledger', 5, 1500], ['both', 900, 1500]])('files it whole when %s is too long, losing no line', (_, prose, ledger) => {
+    const r = strict(report([], audit(prose, ledger)));
+    expect(r.code).toBe(0);
+    expect(r.comments.length).toBeGreaterThan(0);
+    const all = [r.body, ...r.comments.map((c) => c.input ?? '')];
+    for (const line of [...lines(prose, 'run'), ...lines(ledger, 'row')]) expect(all.filter((t) => has(t, line)), line).toHaveLength(1);
+    // What the next run finds its anchor and its due test by stays in the issue's body.
+    expect(has(r.body, 'Watermark: 2.1.347')).toBe(true);
+    expect(has(r.body, 'Capability watch: ran, through 2.1.347')).toBe(true);
+    for (const h of ['## Workflow history', '## Filed this run', '## Upstream']) expect(has(r.body, h), h).toBe(true);
+    for (const t of all) {
+      expect(t.split('\n').filter((l) => l.startsWith('```')).length % 2, 'every fence is closed').toBe(0);
+      expect(t.split('\n', 1)[0]).toBe('**Overseer** <!-- kanon:role=overseer -->');
+    }
+    expect(r.comments.every((c) => c.args[2] === '100')).toBe(true);
+    expect(r.calls.some((c) => c.args[1] === 'close' && c.args[2] === '7')).toBe(true);
+  });
+
+  it('keeps the watch\'s status line in the body when its own section moves', () => {
+    const long = audit(5, 5).replace('Capability watch: ran, through 2.1.347\n', `Capability watch: ran, through 2.1.347\n\n${lines(900, 'operation').join('\n')}\n`);
+    const r = strict(report([], long));
+    expect(r.code).toBe(0);
+    expect(has(r.body, '- operation 0: no current gap, '.concat('x'.repeat(80)))).toBe(false);
+    expect(has(r.body, 'Capability watch: ran, through 2.1.347')).toBe(true);
+    expect(has(r.body, 'Watermark: 2.1.347')).toBe(true);
+  });
+
+  it('cuts a single line longer than the limit', () => {
+    const r = strict(report([], `## Progress\n\n${'y'.repeat(150_000)}\n`));
+    expect(r.code).toBe(0);
+    expect([r.body, ...r.comments.map((c) => c.input ?? '')].join('').match(/y{2,}/g)?.join('')).toHaveLength(150_000);
+  });
+
+  it('is red, and names the part, when a comment is not posted', () => {
+    const r = strict(report([], audit(900, 5)), true);
+    expect(r.code).toBe(1);
+    expect(r.log.join('\n')).toMatch(/::error title=overseer audit incomplete::comment 1 of \d+ on #100 was not posted/);
   });
 });
 

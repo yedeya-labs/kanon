@@ -20,6 +20,8 @@ In both, the pull request's code (its install scripts, its build and its tests) 
 
 So code in that pull request that turns hostile, through a compromised dependency or a test written from injected text, could read either one while the job runs.
 
+`claude-code-action` can deny an agent `node`, `npm`, `bash` and similar commands on a bot's pull request, and does by default at the version Kanon pins. The Implementer's pull requests are a bot's, so Kanon turns that off (`restrict_untrusted_prs: "false"` in [`actions/agent-run`](actions/agent-run/action.yml), the Owner's decision of 2026-12-22): these two lanes have to run your gates. The same switch turns off the action's other protections against an untrusted pull request, such as taking `.npmrc` and tracked `node_modules/` files from the base branch and turning git hooks off ([the action's security guide](https://github.com/anthropics/claude-code-action/blob/v1.0.296/docs/security.md#running-code-from-pull-requests) describes them). They guard against the pull request's own code running, which is the exposure accepted here. The action's refusal of pull requests from forks stays on.
+
 ### Why it is accepted
 
 The agent has to test what it commits, and post what it found, in the job that ran it. Running the tests in a separate job would take the test results away from the agent that answers the review or the conflict, and the lane would no longer fix what it found. The code that runs was written by the same App, with the same permissions, in the lane that opened the pull request, so it reaches no identity or permission its author didn't already hold. And the Claude token sits beside the pull request's code in the implement lane that wrote it too, so these two lanes add no new holder of it.

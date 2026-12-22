@@ -64,7 +64,9 @@
 // one call each, `K-WORK-2`); files the audit issue, numbered after the newest earlier one, with
 // a "Filed this run" section and an "Upstream" section, present even when empty; then comments
 // on and closes every earlier open audit issue, the only thing the Overseer ever closes
-// (`K-AGENT-35`).
+// (`K-AGENT-35`). An audit over GitHub's size limit is filed all the same (kanon#1544): its
+// largest sections go into comments on the audit issue (`splitAudit`), because the report's
+// artifact is deleted after this step, so an audit GitHub refuses is lost.
 //
 // THE OUTCOME. No report, or one that doesn't parse, files nothing and exits 1: the whole audit
 // was lost, which the run must show. An agent that exited non-zero after writing a valid report
@@ -294,6 +296,118 @@ export function renderAudit({ audit, filed, held, upstream, choice = 'drafted', 
   return `${out.join('\n').trimEnd()}\n`;
 }
 
+/** GitHub refuses an issue or comment body over 65,536 characters. The rest is room for the role header `signed` adds. */
+export const MAX_BODY = 65_536 - 1_000;
+const WATERMARK_LINE = /^[^A-Za-z0-9\n]*Watermark[^A-Za-z0-9\n:]*:/m;
+const MOVED = '_Too long for this issue\'s body: it is in a comment below._';
+
+/**
+ * Lines with whether each one is inside a code fence, and the fence's opening line.
+ * @param {string} text
+ * @returns {Array<{ line: string, open: string | null }>} `open` is the fence still open AFTER the line
+ */
+function fenced(text) {
+  /** @type {string | null} */
+  let open = null;
+  return text.split('\n').map((line) => {
+    const mark = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (mark) {
+      const [, run = '', rest = ''] = mark;
+      const was = open === null ? null : (/^\s{0,3}(`{3,}|~{3,})/.exec(open)?.[1] ?? '');
+      if (was === null) { if (!(run[0] === '`' && rest.includes('`'))) open = line; }
+      else if (run[0] === was[0] && run.length >= was.length && rest.trim() === '') open = null;
+    }
+    return { line, open };
+  });
+}
+
+/**
+ * Text in pieces of at most `first`, then `limit`, characters, cut between lines. A fence open
+ * at a cut is closed there and opened again in the next piece. A line longer than a piece is cut.
+ * @param {string} text @param {number} first @param {number} limit
+ * @returns {string[]}
+ */
+function pieces(text, first, limit) {
+  /** @type {string[]} */
+  const out = [];
+  let cur = '';
+  let room = first;
+  /** @type {string | null} */
+  let before = null;
+  const cut = () => {
+    const close = before === null ? '' : `${/^\s{0,3}(`{3,}|~{3,})/.exec(before)?.[1]}\n`;
+    out.push(cur + close);
+    cur = before === null ? '' : `${before}\n`;
+    room = limit;
+  };
+  // 200 characters are kept free for a closing fence.
+  for (const { line, open } of fenced(text)) {
+    let rest = `${line}\n`;
+    if (cur && cur.length + rest.length > room - 200) cut();
+    while (cur.length + rest.length > room - 200) {
+      const take = room - 200 - cur.length;
+      cur += `${rest.slice(0, take)}\n`;
+      rest = rest.slice(take);
+      cut();
+    }
+    cur += rest;
+    before = open;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
+/**
+ * An audit body that fits in one issue, and the comments that hold the rest (kanon#1544). One
+ * that fits is returned as it is. Otherwise the largest sections move to comments, whole, each
+ * leaving its heading and a pointer, until the body fits. The section with the `Watermark:` line
+ * moves last and never whole: the next run finds its last capability audit by that line in an
+ * issue's BODY (`K-SELF-17`), so the line stays there and only the end of its list moves. The
+ * `Capability watch:` status line, which the due test reads, stays with its heading too.
+ * @param {string} body @param {number} [limit]
+ * @returns {{ body: string, comments: string[] }}
+ */
+export function splitAudit(body, limit = MAX_BODY) {
+  if (body.length <= limit) return { body, comments: [] };
+  /** @type {string[][]} */
+  const groups = [[]];
+  /** @type {string | null} */
+  let inside = null;
+  for (const { line, open } of fenced(body)) {
+    if (inside === null && /^(#{1,6}\s|[^A-Za-z0-9]*Ledger delta\b)/.test(line)) groups.push([]);
+    groups.at(-1)?.push(line);
+    inside = open;
+  }
+  const sections = groups.filter((g) => g.length).map((g) => {
+    const text = g.join('\n');
+    const status = g.find((l) => /^Capability watch:/.test(l));
+    const heading = /^#{1,6}\s/.test(g[0] ?? '') ? `${g[0]}\n\n` : '';
+    return { text, stub: `${heading}${status ? `${status}\n\n` : ''}${MOVED}\n`, anchor: WATERMARK_LINE.test(text), moved: false };
+  });
+  const shown = () => sections.map((s) => (s.moved ? s.stub : s.text)).join('\n');
+  for (const s of sections.filter((x) => !x.anchor && x.text.length > x.stub.length).sort((a, b) => b.text.length - a.text.length)) {
+    if (shown().length <= limit) break;
+    s.moved = true;
+  }
+  /** @type {string[]} */
+  const overflow = sections.filter((s) => s.moved).map((s) => s.text);
+  const anchor = sections.find((s) => s.anchor);
+  if (anchor && shown().length > limit) {
+    const over = shown().length - limit;
+    const [head = '', ...tail] = pieces(anchor.text, Math.max(1_000, anchor.text.length - over - MOVED.length), limit);
+    anchor.text = `${head}\n_The list goes on in a comment below._\n`;
+    overflow.push(...tail);
+  }
+  /** @type {string[]} */
+  const comments = [];
+  for (const piece of overflow.flatMap((t) => (t.length <= limit ? [t] : pieces(t, limit, limit)))) {
+    const last = comments.at(-1);
+    if (last !== undefined && last.length + piece.length + 2 <= limit) comments[comments.length - 1] = `${last}\n\n${piece}`;
+    else comments.push(piece);
+  }
+  return { body: shown(), comments };
+}
+
 /**
  * The next audit's number: one past the highest earlier one, or 1.
  * @param {string[]} titles
@@ -475,6 +589,8 @@ export function fileAudit({ repo, text, agentOutcome, gh, interlock = countInter
   /** @type {Array<{ number: number, title: string, state: string }>} */
   let prior;
   let audit;
+  /** @type {string[]} */
+  let comments = [];
   try {
     // A listing by label, not a search (kanon#1322): search can answer nothing for a query that
     // has matches, which would number this audit #1 and supersede no open one. The titles are
@@ -482,13 +598,24 @@ export function fileAudit({ repo, text, agentOutcome, gh, interlock = countInter
     prior = JSON.parse(gh(['issue', 'list', '--repo', repo, '--label', 'agent:overseer', '--state', 'all', '--limit', '200',
       '--json', 'number,title,state']));
     const n = nextAuditNumber(prior.map((p) => p.title));
-    const body = renderAudit({ audit: report.audit, filed, held, upstream, choice, ...(level ? { level, sent } : {}) });
+    const split = splitAudit(renderAudit({ audit: report.audit, filed, held, upstream, choice, ...(level ? { level, sent } : {}) }));
+    const { body } = split;
+    comments = split.comments;
     audit = issueNumber(gh(['issue', 'create', '--repo', repo, '--title', auditTitle(n), '--body-file', '-', ...routing(LABELS)], signed(body, 'Overseer', persona)));
   } catch (e) {
     log(`::error title=overseer audit not filed::${String(/** @type {Error} */ (e).message).split('\n')[0]}`);
     return 1;
   }
   log(`filed the audit #${audit}: ${upstream.length} upstream draft(s), ${filed.length - failed} finding(s) filed, ${held.length} held`);
+  if (comments.length) log(`::warning title=overseer audit split::the audit is over GitHub's size limit for one issue, so ${comments.length} comment(s) on #${audit} hold the rest`);
+  comments.forEach((c, i) => {
+    try {
+      gh(['issue', 'comment', String(audit), '--repo', repo, '--body-file', '-'], signed(c, 'Overseer', persona));
+    } catch (e) {
+      failed += 1;
+      log(`::error title=overseer audit incomplete::comment ${i + 1} of ${comments.length} on #${audit} was not posted, so that part of the audit is lost: ${String(/** @type {Error} */ (e).message).split('\n')[0]}`);
+    }
+  });
 
   for (const p of prior.filter((x) => x.state === 'OPEN' && AUDIT_NUMBER.test(x.title) && x.number !== audit)) {
     try {
