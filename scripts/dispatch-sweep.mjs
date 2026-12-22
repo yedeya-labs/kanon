@@ -56,6 +56,16 @@ const APPLY = process.argv.includes('--apply') || process.env.APPLY === '1';
 const LABEL = 'agent:implement';
 const STOP_LABEL = 'qa:needs-info';
 const TRIAGE_LABEL = 'qa:needs-triage';
+/**
+ * A PERSON OWNS THIS ITEM, SO NO LANE DISPATCHES IT (kanon#1903). `qa:human-action` is "a
+ * project item a person does … never dispatched" (`rulebook/labels.json`, `K-PROJ-9`): a
+ * deliverable that is not a pull request, or an item reserved for a person or a local session.
+ * The Lead's reconciler reads it so (`isParkedOnHuman`, which imports it from here so the two
+ * readers name one label). The sweep read only `qa:needs-info`, so an issue that kept its
+ * trigger label read `answered` after "I'll take this one", or `never-ran` with no agent
+ * comment, and was dispatched under the person building it.
+ */
+export const HUMAN_ACTION = 'qa:human-action';
 // `gh issue view --json comments` returns author.login WITHOUT the `[bot]` suffix,
 // while `gh api .../reviews` returns it WITH. Normalise so the code is correct
 // whichever shape it is handed — reading the suffix off a comment silently
@@ -929,6 +939,13 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
     // `qa:needs-info`. So it outranks every other reading, and `act: null` leaves the label
     // alone: the issue runs once a person records the decision and removes the label.
     state = 'decision-held';
+  } else if ((issue?.labels ?? []).some((l) => (typeof l === 'string' ? l : l?.name) === HUMAN_ACTION)) {
+    // RESERVED FOR A PERSON (kanon#1903): see `HUMAN_ACTION`. Lane-agnostic, as
+    // `decision-held` is, because the label says "never dispatched" whatever the trigger. It
+    // outranks the conversation, which is the person's to have ("I'll take this one" is not
+    // an answer to act on), and `act: null` leaves every label alone: `stop()` would file the
+    // person's own item as `qa:needs-info`. The issue runs again once a person removes it.
+    state = 'reserved';
   } else if (terminalVerdict(issue, lane)) {
     // ANSWERED LEAVES, WAITING STAYS (RA-1380). A terminal triage verdict means the
     // question this lane exists to ask has been settled — so the issue must not be
@@ -1012,7 +1029,7 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   // NOT the states where a person or a PR already owns the issue, nor `running`: a run under
   // way is a re-run, as a re-applied label is (kanon#1410). NOT `stop()`'s
   // `exhausted` either, which is the sweep's own attempt budget running out.
-  const OWNED = ['decision-held', 'has-pr', 'human-held', 'running', 'triage-settled', 'parked'];
+  const OWNED = ['decision-held', 'reserved', 'has-pr', 'human-held', 'running', 'triage-settled', 'parked'];
   if (lane.decomposes && Number.isFinite(exhaustedAt) && !OWNED.includes(state)
     && !(Number.isFinite(labeledAt) && labeledAt > exhaustedAt)
     && !conversation.some((c) => Date.parse(c.createdAt) > exhaustedAt && (byAgent(c) || !bot(c.login)))) {
@@ -1234,7 +1251,7 @@ export function actionCell(v, breaker = { tripped: false }) {
 /** The read each `held` names, as the report and the warning say it (kanon#1904). */
 const HELD_READS = { runs: 'run list', events: 'label events' };
 
-const REPORT_ORDER = ['never-ran', 'answered', 'ran-empty', 'undelivered', 'too-big', 'awaiting-human', 'human-held', 'decision-held', 'exhausted', 'running', 'in-flight', 'has-pr', 'triage-settled', 'parked'];
+const REPORT_ORDER = ['never-ran', 'answered', 'ran-empty', 'undelivered', 'too-big', 'awaiting-human', 'human-held', 'decision-held', 'reserved', 'exhausted', 'running', 'in-flight', 'has-pr', 'triage-settled', 'parked'];
 
 /**
  * The step-summary text, pure so it can be asserted on (RA-1260). Takes the breaker's

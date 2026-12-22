@@ -47,7 +47,7 @@ import { CONFLICT_JSON, CONFLICT_WHY, ConflictFieldsUnread, blocksChurn, conflic
 // bail decides; a bail never clears a bail; `updatedAt` is not the wait); those are
 // for a human reading the thread. Writing a second detector here that DID read prose
 // would be free to disagree with the one that decides re-dispatches.
-import { STALE_HOURS, botLogins, classify as classifyLane, commentRows } from './dispatch-sweep.mjs';
+import { HUMAN_ACTION, STALE_HOURS, botLogins, classify as classifyLane, commentRows } from './dispatch-sweep.mjs';
 // `qa:needs-split` (RA-1781): an item whose implementer run hit its cap, awaiting the Lead's
 // split PR. Never dispatched; does not park the project — see `split-lineage.mjs`.
 import { SPLIT_LABEL, SPLIT_WORKFLOW, splitBranches } from './split-lineage.mjs';
@@ -162,8 +162,11 @@ export const NEEDS_INFO = 'qa:needs-info';
  * local session rather than the Implementer, which does open a pull request, its plan first
  * (`K-AGENT-13`). The tick treats it the same way, never dispatched and holding no slot, and a
  * merge that closes it is a member's merge like any other (`closingMergeShas`).
+ *
+ * DEFINED IN THE DISPATCH SWEEP AND RE-EXPORTED HERE (kanon#1903): the sweep reads it too, as
+ * `reserved`, and two readers of one label agree only if they name the same constant.
  */
-export const HUMAN_ACTION = 'qa:human-action';
+export { HUMAN_ACTION };
 
 /** An issue waiting on a person's decision (`K-WORK-24`): never the Implementer's to build, so
  *  never labelled for it here; the implement lane refuses one too (kanon#1594). */
