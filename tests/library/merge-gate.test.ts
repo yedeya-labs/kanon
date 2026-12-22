@@ -485,7 +485,7 @@ describe('only a human confirms an invariant (K-SPEC-9, kanon#193)', () => {
     writeStub(join(dir, 'gh'), `#!/usr/bin/env bash
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*"@json"*)   ${listing} ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' '${SPEC}' ;;
   *"/reviews"*)         printf '%s' '[]' ;;
@@ -735,9 +735,9 @@ describe('a verdict is evidence about the commit the RUN READ (RA-1680)', () => 
     writeStub(join(dir, 'gh'), `#!/usr/bin/env bash
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
-  *"/reviews"*)         printf '%s' '${JSON.stringify(reviews)}' ;;
+  *"/reviews"*)         printf '%s' '${JSON.stringify([reviews])}' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
   "run list"*)          printf '%s' '[]' ;;
 esac
@@ -769,9 +769,9 @@ esac
     writeStub(join(dir, 'gh'), `#!/usr/bin/env bash
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
-  *"/reviews"*)         printf '%s' '${JSON.stringify(reviews)}' ;;
+  *"/reviews"*)         printf '%s' '${JSON.stringify([reviews])}' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
   "run list"*)          printf '%s' '[]' ;;
 esac
@@ -946,7 +946,7 @@ describe('the file list the path rules are applied to', () => {
 printf '%s\\n' "$*" >> "${dir}/calls"
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' ${files.map((f) => `'${f}'`).join(' ')} ;;
   *"/reviews"*)         printf '%s' '[]' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
@@ -971,6 +971,84 @@ esac
     const { pr } = withStubbedGh(many);
     expect(pr.files).toHaveLength(121);
     expect(mergeVerdict(pr).rule).toBe('escalating-path');
+  });
+});
+
+describe('every page of the reviews and the head\'s statuses (kanon#1896)', () => {
+  /**
+   * `readPr` against a stubbed `gh` that answers the reviews and statuses endpoints as the
+   * real one does: the first page alone without `--paginate`, the pages run together (which
+   * no `JSON.parse` reads) with `--paginate` alone, and an array of pages with `--slurp` too.
+   */
+  const withPages = ({ reviews = [[], []] as unknown[][], statuses = [STATUSES_API, []] as unknown[][] } = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-gate-pages-'));
+    const meta = {
+      number: 1234, author: { login: 'example-implementer[bot]' }, state: 'OPEN', isDraft: false,
+      labels: [{ name: 'agent:implement' }], headRefOid: HEAD,
+      statusCheckRollup: [], mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', title: 't', body: `${IMPLEMENTER_HEADER}\n\nCloses #1`,
+      closingIssuesReferences: [{ number: 1 }], commits: [{ messageHeadline: 'x', messageBody: '' }],
+    };
+    for (const [name, [p1, p2]] of Object.entries({ reviews, statuses })) {
+      writeFileSync(join(dir, `${name}1`), JSON.stringify(p1));
+      writeFileSync(join(dir, `${name}2`), JSON.stringify(p2));
+    }
+    const paged = (name: string) => `
+    case "$*" in
+      *--paginate*--slurp*|*--slurp*--paginate*) printf '['; cat "${dir}/${name}1"; printf ','; cat "${dir}/${name}2"; printf ']' ;;
+      *--paginate*) cat "${dir}/${name}1" "${dir}/${name}2" ;;
+      *) cat "${dir}/${name}1" ;;
+    esac ;;`;
+    writeStub(join(dir, 'gh'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${dir}/calls"
+case "$*" in
+  "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
+  *"/statuses"*)${paged('statuses')}
+  *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
+  *"/reviews"*)${paged('reviews')}
+  *"issues?per_page"*)  printf '%s' '0' ;;
+  "run list"*)          printf '%s' '[]' ;;
+esac
+`);
+    const read = readPr(1234, 'o/r', { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    return { read, calls: readFileSync(join(dir, 'calls'), 'utf8') };
+  };
+  const review = (id: number, state: string, body = `${REVIEWER_HEADER}\n\n${state}`) =>
+    ({ id, user: { login: 'example-reviewer[bot]' }, state, commit_id: id <= 100 ? OLD : HEAD, body });
+  // A hundred reviews of older heads fill the first page, oldest first as the API lists them.
+  const page1 = (last?: ReturnType<typeof review>) =>
+    [...Array.from({ length: last ? 99 : 100 }, (_, i) => review(i + 1, 'COMMENTED')), ...(last ? [last] : [])];
+  const verdictOf = (read: Record<string, unknown>) =>
+    mergeVerdict(pr({ reviews: read.reviews, headStatuses: read.headStatuses }));
+
+  it('sees a CHANGES_REQUESTED past the first page that follows an approval of the same head', () => {
+    const approval = { ...review(100, 'APPROVED'), commit_id: HEAD };
+    const { read, calls } = withPages({ reviews: [page1(approval), [review(101, 'CHANGES_REQUESTED')]] });
+    expect(calls).toMatch(/--paginate[^\n]*--slurp[^\n]*\/reviews|\/reviews[^\n]*--paginate/);
+    expect(read.reviews).toHaveLength(101);
+    const v = verdictOf(read);
+    expect(v.action).not.toBe('merge');
+    expect(v.rule).toBe('changes-requested');
+  });
+
+  it('stops on contradictory verdicts when the blind approval is past the first page', () => {
+    const changes = { ...review(100, 'CHANGES_REQUESTED'), commit_id: HEAD };
+    const { read } = withPages({ reviews: [page1(changes), [review(101, 'APPROVED')]] });
+    expect(verdictOf(read).rule).toBe('contradictory-verdicts');
+  });
+
+  it('finds the implementer status past the first page of the head\'s statuses', () => {
+    // Newest first: a hundred later statuses from other contexts push the stamp to page 2.
+    const noise = Array.from({ length: 100 }, (_, i) => ({ context: `ci/other-${i}`, state: 'success', creator: { login: 'someone' } }));
+    const { read, calls } = withPages({ reviews: [[], [review(101, 'APPROVED')]], statuses: [noise, STATUSES_API] });
+    expect(calls).toMatch(/--paginate[^\n]*--slurp[^\n]*\/statuses|\/statuses[^\n]*--paginate/);
+    expect(read.headStatuses).toHaveLength(101);
+    expect(verdictOf(read).rule).not.toBe('not-the-implementer');
+    expect(verdictOf(read).action).toBe('merge');
+  });
+
+  it('still carries a statuses read whose page is not a list as unread (statuses-unreadable)', () => {
+    const { read } = withPages({ statuses: [STATUSES_API, { message: 'Not Found' } as unknown as unknown[]] });
+    expect(read.headStatuses).toBeNull();
   });
 });
 
@@ -1651,6 +1729,46 @@ describe('who owns a conflicting PR — the Merger or the rebase lane (RA-2218)'
     expect(v.why).toMatch(/could not be read/);
   });
 
+  describe('never re-dispatches review on a head the lane has tried (K-MERGE-11, kanon#1905)', () => {
+    // The cases above all carry the fixture's approved review on the head, so they never
+    // reached the review gates, which sit above the `merge-state` escalation. With CI on the
+    // head and no usable review, the Merger asked for a paid review of a head the conflict
+    // fix will replace, and the PR the lane could not fix never escalated.
+    const reviewerSaid = (state: string, extra: Record<string, unknown> = {}) =>
+      [{ state, sha: HEAD, author: 'example-reviewer[bot]', body: REVIEWER_HEADER, ...extra }];
+    const recovers: [string, Record<string, unknown>, string][] = [
+      ['no review on the head', { reviews: [] }, 'no-review-on-head'],
+      ['a stale review', { reviews: [{ ...reviewerSaid('APPROVED')[0], sha: OLD }] }, 'no-review-on-head'],
+      ['a mis-attributed review', { reviews: reviewerSaid('APPROVED', { reviewedSha: OLD }) }, 'review-misattributed'],
+      ['a COMMENTED verdict', { reviews: reviewerSaid('COMMENTED') }, 'comment-verdict'],
+    ];
+
+    it.each(recovers)('%s, still conflicting after the lane tried → `merge-state`', (_l, over, rule) => {
+      // The premise: off conflict, this PR is a review recover.
+      expect(mergeVerdict(pr(over)).rule, 'clear PR').toBe(rule);
+      for (const rebaseAttempted of [true, null]) {
+        const v = mergeVerdict(conflicting({ rebaseAttempted, ...over }));
+        expect(v.action, String(rebaseAttempted)).toBe('escalate');
+        expect(v.rule, String(rebaseAttempted)).toBe('merge-state');
+      }
+      // The stale-field case `conflictState` reads as conflicting is caught the same way.
+      const stale = mergeVerdict(pr({ mergeStateStatus: 'CLEAN', mergeable: 'CONFLICTING', rebaseAttempted: true, ...over }));
+      expect(stale.rule, 'stale CLEAN').toBe('merge-state');
+    });
+
+    it.each(recovers)('%s, while GitHub is still computing → waits, neither escalating nor re-reviewing', (_l, over) => {
+      const v = mergeVerdict(pr({ mergeStateStatus: 'UNKNOWN', mergeable: 'CONFLICTING', rebaseAttempted: true, ...over }));
+      expect(v.action).toBe('wait');
+      expect(v.rule).toBe('merge-state-unknown');
+    });
+
+    it('leaves a non-conflicting PR\'s review recover alone, `UNSTABLE` included', () => {
+      const v = mergeVerdict(pr({ mergeStateStatus: 'UNSTABLE', reviews: [], rebaseAttempted: true }));
+      expect(v.action).toBe('recover');
+      expect(v.rule).toBe('no-review-on-head');
+    });
+  });
+
   it.each([
     ['a human\'s branch', { author: 'some-person' }, 'not-the-implementer'],
     ['a draft', { isDraft: true }, 'draft'],
@@ -1699,7 +1817,7 @@ describe('who owns a conflicting PR — the Merger or the rebase lane (RA-2218)'
 case "$*" in
   *"--json comments"*)  ${read} ;;
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
   *"/reviews"*)         printf '%s' '[]' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
@@ -1738,7 +1856,7 @@ esac
 case "$*" in
   *"--json comments"*)  echo 'the comments read should not happen here' >&2; exit 1 ;;
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
   *"/reviews"*)         printf '%s' '[]' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
@@ -1842,9 +1960,9 @@ ${arm('"run list"*', over.runList, '[]')}
 ${arm('*"/events"*', over.events, '')}
 ${arm('*"/1234/comments"*', over.comments, '')}
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
-  *"/reviews"*)         printf '%s' '${JSON.stringify(reviews)}' ;;
+  *"/reviews"*)         printf '%s' '${JSON.stringify([reviews])}' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
 esac
 `);
@@ -2071,9 +2189,9 @@ describe('a transient UNSTABLE waits; a settled one still escalates (RA-1773, RA
       writeStub(join(dir, 'gh'), `#!/usr/bin/env bash
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
-  *"/reviews"*)         printf '%s' '${JSON.stringify(reviews)}' ;;
+  *"/reviews"*)         printf '%s' '${JSON.stringify([reviews])}' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
   "run list"*)          printf '%s' '[]' ;;
 esac
@@ -2103,9 +2221,9 @@ esac
       writeStub(join(dir, 'gh'), `#!/usr/bin/env bash
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
-  *"/reviews"*)         printf '%s' '${JSON.stringify(reviews)}' ;;
+  *"/reviews"*)         printf '%s' '${JSON.stringify([reviews])}' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
   "run list"*)          printf '%s' '[]' ;;
 esac
@@ -2646,7 +2764,7 @@ printf '%s\\n' "$*" >> "${dir}/calls"
 case "$*" in
   "pr view"*)           printf '%s' '${JSON.stringify(meta)}' ;;
   *"isMergeQueueEnabled"*) ${queue === 'fail' ? 'exit 1' : `printf '%s' '${queue}'`} ;;
-  *"/statuses"*)        printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)        printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)           printf '%s\\n' 'src/a.ts' ;;
   *"/reviews"*)         printf '%s' '[]' ;;
   *"issues?per_page"*)  printf '%s' '0' ;;
@@ -2766,7 +2884,7 @@ case "$*" in
   "pr view"*)              printf '%s' '${JSON.stringify(meta)}' ;;
   *"isMergeQueueEnabled"*) printf '%s' '${queue}' ;;
   *"/1234/comments"*)      ${comments === null ? 'exit 1' : `cat <<'__OUT__'\n${comments}\n__OUT__\n`} ;;
-  *"/statuses"*)           printf '%s' '${JSON.stringify(STATUSES_API)}' ;;
+  *"/statuses"*)           printf '%s' '${JSON.stringify([STATUSES_API])}' ;;
   *"/files"*)              printf '%s\\n' 'src/a.ts' ;;
   *"/reviews"*)            printf '%s' '[]' ;;
   *"issues?per_page"*)     printf '%s' '0' ;;

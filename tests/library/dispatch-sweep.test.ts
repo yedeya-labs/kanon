@@ -1249,6 +1249,16 @@ describe('RA-1781 — an issue whose latest run EXHAUSTED its cap is stopped, no
     expect(tooBig([], { labeledAt: at - 60_000 }).state, 'the label from before the run does not').toBe('too-big');
   });
 
+  it('an unread event list holds the issue: neither stopped mid-re-run nor dispatched into the same cap (kanon#1904)', () => {
+    expect(tooBig([], { labeledAt: null, eventsUnread: true })).toMatchObject({ state: 'too-big', act: null, held: 'events' });
+    // MUTATION: the same issue with its events read and no re-label is stopped.
+    expect(tooBig([], { labeledAt: null, eventsUnread: false })).toMatchObject({ state: 'too-big', act: 'stop' });
+    // A word after the capped run lifts it whatever the events say, as it does when they are read.
+    expect(tooBig([comment('a-human', 1, 'narrowed it, go again')], { labeledAt: null, eventsUnread: true })).toMatchObject({ act: 'dispatch' });
+    const { text } = renderReport([tooBig([], { labeledAt: null, eventsUnread: true })], { apply: false });
+    expect(text).toContain('| `too-big` | held (label events unread) |');
+  });
+
   it('never overrides a PR, a human hold, or a settled triage verdict', () => {
     expect(classify(member, [], true, { now: NOW, exhaustedAt: at }).state).toBe('has-pr');
     // A human replied to the sweep's own comment, and the capped run came AFTER that
@@ -1284,11 +1294,12 @@ describe('RA-1781 — lastLabeledAt', () => {
     expect(lastLabeledAt(e, 'agent:implement')).toBe(Date.parse('2026-09-21T00:00:00Z'));
     expect(lastLabeledAt([], 'agent:implement')).toBeNull();
   });
-  it('an unreadable event list is `undefined`, which main turns into "no exhaustion"', () => {
+  it('an unreadable event list is `undefined`, which main passes on as unread, keeping the exhaustion (kanon#1904)', () => {
     const read = makeLabeledAtReader({ json: () => { throw new Error('HTTP 502'); } });
     expect(read(1, 'agent:implement')).toBeUndefined();
     const src = readFileSync(join(ROOT, 'scripts/dispatch-sweep.mjs'), 'utf8');
-    expect(src).toMatch(/exhaustedAt: labeledAt === undefined \? null : exhaustedAt/);
+    expect(src).not.toMatch(/exhaustedAt: labeledAt === undefined \? null : exhaustedAt/);
+    expect(src).toMatch(/eventsUnread: labeledAt === undefined,/);
   });
 });
 

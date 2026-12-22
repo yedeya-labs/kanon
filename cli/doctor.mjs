@@ -3229,7 +3229,7 @@ export const diagnose = async (deps, opts) => {
         for (const name of chain) {
           if (envs.has(name)) continue;
           find('deploy.environment-missing', name, noEnvironments
-            ? `is declared and isn't one of ${repo}'s environments, as the \`no-environments\` fallback says: its job sets no environment, so its role trusts the release tags' subject, and any job at a release tag with id-token: write can assume it. Weaker, as the record states (plan 0010 §13).`
+            ? `is declared and isn't one of ${repo}'s environments, as the \`no-environments\` fallback says: its job sets no environment, so its role trusts the release tags' subject, and any job at a release tag with id-token: write can assume it. And GitHub records no deployment for it, so the lane's supersede check can't refuse an older release: a \`release\` run can roll a pre-production environment back unasked. Weaker, as the record states (plan 0010 §13).`
             : `is declared in ${ADOPTION_RECORD} and isn't one of ${repo}'s environments: a job that names it creates it with no protection rule and no deployment policy (plan 0010 §4).`, {
             text: noEnvironments ? `Nothing to do on a plan without environments. Once the plan has them, create it, and remove the marker.` : `Create it on the environments page, with required reviewers where it is production, and the release tags alone as its deployment refs:`,
             url: settingsUrl,

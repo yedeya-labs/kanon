@@ -168,6 +168,13 @@ export function milestoneProblem(milestone, milestones) {
  */
 export const KIND_BUCKETS = { enhancement: DEFAULT_MILESTONE, 'pipeline-improvement': PIPELINE_MILESTONE };
 
+/**
+ * THE KIND LABELS A PLANNED ITEM MAY CARRY (`K-WORK-23`, kanon#1873), in the rule's order: a
+ * tracking issue's two, and `bug`, since a decomposition may plan a defect's fix. The rule gives
+ * an item a kind label and doesn't forbid a second, so only an item with none is a finding.
+ */
+export const ITEM_KINDS = Object.freeze(['enhancement', 'bug', 'pipeline-improvement']);
+
 /** The environment variable that turns the read off, for a tree that is not a GitHub repository. */
 export const SKIP_TRACKING_ISSUES = 'BRIEF_GUARD_SKIP_TRACKING_ISSUES';
 
@@ -670,6 +677,7 @@ export const PRE_STANDARD_SKIPS = Object.freeze([
   { key: 'criteria-gap', label: 'a gap in numbered criteria' },
   { key: 'criterion-refs', label: 'a dangling `Issue X criterion N` reference' },
   { key: 'person-decision', label: "a person's decision marked answered by the Lead, or answered and still waiting on a person (a warning)" },
+  { key: 'kind-label', label: 'a decomposition item with no kind label' },
 ]);
 
 /**
@@ -1266,6 +1274,18 @@ export function checkBrief(path, markdown, { milestones = () => { throw new Erro
             'cites, and `verify-acs.mjs` cannot resolve it at all',
         });
       }
+    }
+    // EVERY PLANNED ITEM CARRIES A KIND LABEL (`K-WORK-23`, `K-PROJ-9`, kanon#1873). The tick files
+    // an item without one all the same, and the issue is then invisible to every query that
+    // counts work by kind. A pre-standard brief's items were filed long ago, so it skips this.
+    if (runs('kind-label') && !ITEM_KINDS.some((k) => p.labels?.includes(k))) {
+      findings.push({
+        at: at(0),
+        problem:
+          `${label} carries no kind label: its **Labels:** need one of ` +
+          `${ITEM_KINDS.slice(0, -1).map((k) => `\`${k}\``).join(', ')} or \`${ITEM_KINDS.at(-1)}\`, ` +
+          'or the issue it files is invisible to every query that counts work by kind (K-WORK-23)',
+      });
     }
     for (const l of p.droppedLabels ?? []) {
       findings.push({ at: at(0), problem: `${label} has a label token that is not a label: \`${l.slice(0, 60)}\`. Keep rationale off the label run, separated by \`·\`` });

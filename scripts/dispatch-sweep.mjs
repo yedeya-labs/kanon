@@ -720,7 +720,37 @@ export const EMPTY_LIFTS = ['in-flight', 'awaiting-human'];
 /** The states the sweep re-dispatches. */
 const DISPATCHABLE = ['never-ran', 'answered', 'ran-empty'];
 
+/**
+ * The verdict on one issue in one lane: `classifyReading`'s, held when a read it rests on
+ * failed (kanon#1904, `K-PRIN-10`).
+ *
+ * TWO READS MAY HAVE FAILED, and each is a fact the verdict needed:
+ *   · `runsUnread` — the queued and in-progress runs (kanon#1410). A live run outranks every
+ *     reading that acts, `never-ran`, `answered`, `ran-empty`, `too-big`, `undelivered` and
+ *     `exhausted`, so with the list unread any verdict that acts may be acting on an issue
+ *     whose run is going: the double run of 2026-10-25.
+ *   · `eventsUnread` — when the trigger label was last applied, read only for an issue whose
+ *     latest run hit its cap (RA-1781). A label applied after that run is a re-run under way,
+ *     so `too-big` cannot tell a re-run to leave alone from a cap to stop.
+ * Either way the verdict keeps its state, which is what the sweep could read, and acts on
+ * nothing: `act: null`, with `held` naming the read. Never a dispatch, which pays for the
+ * same run twice or into the same cap, and never a stop, which strands a run under way.
+ * The report says so on the issue's row and `report` warns, so a hold is never silent. A
+ * read that fails every day holds every day, visibly: waiting is what `K-PRIN-10` asks.
+ *
+ * Both default to false, so a caller that does not read either, the project digest and the
+ * status view, reads as before.
+ */
 export function classify(issue, comments, hasPr, opts = {}) {
+  const v = classifyReading(issue, comments, hasPr, opts);
+  if (!v.act) return v;
+  if (opts.runsUnread) return { ...v, act: null, held: 'runs' };
+  if (opts.eventsUnread && v.state === 'too-big') return { ...v, act: null, held: 'events' };
+  return v;
+}
+
+/** What the conversation and the reads that succeeded say about one issue (`classify`'s). */
+function classifyReading(issue, comments, hasPr, opts = {}) {
   const {
     maxRedispatch = MAX_REDISPATCH,
     cooldownHours = COOLDOWN_HOURS,
@@ -750,7 +780,8 @@ export function classify(issue, comments, hasPr, opts = {}) {
     // WHEN THE TRIGGER LABEL WAS LAST APPLIED, as epoch-ms — or null (RA-1781). Read only
     // for an issue with an `exhaustedAt`, from its events. A label applied AFTER the
     // capped run is a re-run under way, and `too-big` must not stop it. Null when
-    // unread, and then `main` passes no `exhaustedAt` either — see there.
+    // unread, and then `main` says so with `eventsUnread`, which holds a `too-big`
+    // rather than stopping it (kanon#1904, see `classify`).
     labeledAt = null,
     // WHEN THIS ISSUE'S LATEST RUN ENDED GREEN WITH NOTHING TO SHOW, as epoch-ms, or null
     // (kanon#254): the latest `COST#` row's stamp, when that row's run failed the lane's
@@ -767,7 +798,8 @@ export function classify(issue, comments, hasPr, opts = {}) {
     // (kanon#1410): `liveRunsByIssue`'s entry for it. A run writes its cost row only at its
     // end, and the agent may not comment for most of it, so without this a run 15 minutes
     // in reads `never-ran` and is dispatched again underneath itself. Null is the pre-#1410
-    // reading, and is what an unread run list gives.
+    // reading. An unread run list gives null too, and `main` says so with `runsUnread`,
+    // which holds any verdict that acts (kanon#1904, see `classify`).
     liveRun = null,
     // Defaults to the implement lane so every existing caller — and every existing
     // test — keeps its exact meaning (RA-1336).
@@ -1193,9 +1225,14 @@ export function attemptsCell(v) {
  * the recovery cost RA-916 exists to avoid, without the damage having happened.
  */
 export function actionCell(v, breaker = { tripped: false }) {
+  // A HOLD IS NOT A QUIET ROW (kanon#1904): the sweep would have acted, and a read it needed failed.
+  if (v.held) return `held (${HELD_READS[v.held] ?? v.held} unread)`;
   if (!v.act) return '—';
   return breaker.tripped && v.act === 'stop' ? 'stop (withheld)' : v.act;
 }
+
+/** The read each `held` names, as the report and the warning say it (kanon#1904). */
+const HELD_READS = { runs: 'run list', events: 'label events' };
 
 const REPORT_ORDER = ['never-ran', 'answered', 'ran-empty', 'undelivered', 'too-big', 'awaiting-human', 'human-held', 'decision-held', 'exhausted', 'running', 'in-flight', 'has-pr', 'triage-settled', 'parked'];
 
@@ -1261,6 +1298,9 @@ function report(verdicts, breaker, costLine) {
   }
   for (const v of rows.filter((v) => v.unmarked > 0)) {
     warn(`#${v.issue.number} [${v.lane.key}] reads as \`${v.state}\` past ${v.unmarked} comment(s) by the agent's App that carry no role marker (plan 0005 §3.3, kanon#380) — ${v.issue.title}`);
+  }
+  for (const v of rows.filter((v) => v.held === 'events')) {
+    warn(`#${v.issue.number} [${v.lane.key}] is held as \`${v.state}\`: its label events could not be read, so the sweep cannot tell a re-run under way from a run that hit its cap, and neither stops nor re-dispatches it this run (kanon#1904) — ${v.issue.title}`);
   }
   for (const v of rows.filter((v) => v.state === 'human-held')) {
     warn(`#${v.issue.number} [${v.lane.key}] is held: a human replied to the sweep and the agent has not run since — ${v.issue.title}`);
@@ -1544,8 +1584,8 @@ export function liveRunsByIssue(runs, issues, lane, { now = Date.now(), hours = 
 }
 
 /** Reads the repository's live runs fired by each of `LIVE_RUN_EVENTS`, every page of each live
- *  status; `null` when any read fails, which the sweep warns about and classifies as before
- *  kanon#1410. INJECTABLE. Needs `actions: read`, which the sweep's token holds. */
+ *  status; `null` when any read fails, which the sweep warns about and HOLDS every issue it
+ *  would act on (kanon#1904). INJECTABLE. Needs `actions: read`, which the sweep's token holds. */
 export function makeLiveRunsReader({ json = ghJson, onPage = () => {} } = {}) {
   return () => {
     try {
@@ -1856,11 +1896,12 @@ function main() {
   // fix PR closes its bug exactly the way an implement PR closes its issue.
   const isLinked = linkedPrIndex(fetchOpenPrs());
   // THE RUNS STILL GOING (kanon#1410), one read for every lane, each lane's matched by the
-  // workflow file it calls. An unread list classifies as before #1410, and says so: a run
-  // under way may then read `never-ran` and be dispatched again.
+  // workflow file it calls. An unread list HOLDS every issue the sweep would act on, and
+  // says so (kanon#1904, `K-PRIN-10`): a run under way would otherwise read `never-ran` and
+  // be dispatched again, or `exhausted` and be stopped under itself.
   const liveRuns = makeLiveRunsReader({ onPage: (p) => noteDrift('run list', p) })();
   if (liveRuns === null) {
-    const msg = 'Could not read the queued and in-progress runs, so an issue whose run is still going may read `never-ran` and be re-dispatched this run (kanon#1410).';
+    const msg = 'Could not read the queued and in-progress runs, so no issue is re-dispatched or stopped this run: one whose run is still going would read `never-ran` (kanon#1410, kanon#1904).';
     warn(msg);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `> [!WARNING]\n> ${msg}\n\n`);
   }
@@ -1892,9 +1933,10 @@ function main() {
   }));
 
   // WHEN THE LABEL WAS LAST APPLIED, for the few issues that have an exhaustion (RA-1781).
-  // An unreadable event list FAILS TOWARD THE OLD BEHAVIOUR — no `exhaustedAt` at all,
-  // so the issue is re-dispatched as before RA-1781 (bounded by MAX_REDISPATCH) rather
-  // than possibly stopped mid-way through a re-run a human started.
+  // An unreadable event list HOLDS the issue (kanon#1904, `K-PRIN-10`): the exhaustion is
+  // kept, and `eventsUnread` turns its `too-big` stop into a hold, so the issue is neither
+  // stopped mid-way through a re-run a human started (RA-1781's reason) nor re-dispatched
+  // into the same cap. `report` warns on each.
   const labeledAtFor = makeLabeledAtReader();
   // A LATEST RUN THAT LEFT NOTHING (kanon#254), read only for an issue the conversation leaves
   // `in-flight` or `awaiting-human`, and only in a lane with an empty check. Every unread
@@ -1909,16 +1951,18 @@ function main() {
       const opts = {
         lane,
         unreached: unreachedPerLane.get(lane.key)?.get(issue.number) ?? 0,
-        exhaustedAt: labeledAt === undefined ? null : exhaustedAt,
+        exhaustedAt,
         labeledAt: labeledAt ?? null,
+        eventsUnread: labeledAt === undefined,
         liveRun: livePerLane.get(lane.key)?.get(issue.number) ?? null,
+        runsUnread: liveRuns === null,
       };
       const args = [issue, commentsFor(issue.number), Boolean(isLinked(issue.number))];
       const v = classify(...args, opts);
       const latest = latestPerLane.get(lane.key)?.get(issue.number);
       if (!EMPTY_LIFTS.includes(v.state) || !latest || !runLeftNothing(runJobs(latest.runId), lane)) return v;
       const relabeled = labeledAtFor(issue.number, lane.label);
-      return relabeled === undefined ? v : classify(...args, { ...opts, emptyAt: latest.at, labeledAt: relabeled, emptyProduced: latest.produced ?? null, emptyRunId: latest.runId ?? null });
+      return relabeled === undefined ? v : classify(...args, { ...opts, emptyAt: latest.at, labeledAt: relabeled, eventsUnread: false, emptyProduced: latest.produced ?? null, emptyRunId: latest.runId ?? null });
     }));
 
   // Decided BEFORE the report (RA-1260), so the summary shows what the run will do rather

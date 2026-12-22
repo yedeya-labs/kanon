@@ -608,6 +608,10 @@ export function mergeVerdict(pr, { escalations, implementer = implementerLogin()
   const lapsesWithHead = (e) => LAPSES_WITH_HEAD.has(e.rule);
   const shas = (es) => [...new Set(es.map((e) => `\`${String(e.sha).slice(0, 7)}\``))].join(', ');
   const rules = (es) => [...new Set(es.map((e) => `\`${e.rule}\``))].join(', ');
+  // The `merge-state` escalation of a PR the rebase lane has tried, or whose attempt could
+  // not be read. One definition, so the review gates' refusal (kanon#1905) and the ruleset
+  // arm below say the same thing under the same marker.
+  const conflictEscalation = () => stop('merge-state', `${CONFLICT_WHY}. \`agent-rebase.yml\` ${pr.rebaseAttempted === null ? 'may already have attempted this head — its comments could not be read, and an unread answer escalates rather than stalls' : 'has already attempted this head and it still conflicts'}`);
 
   // ── A CONFLICT THE REBASE LANE HAS NOT TRIED YET COMES FIRST (RA-2218, RA-2238) ──
   // Before every gate that can escalate — the startup-failure, file, path, review,
@@ -820,6 +824,22 @@ export function mergeVerdict(pr, { escalations, implementer = implementerLogin()
   // exported `evidenceSha` that had no callers — a second copy of the rule, and one
   // that had already drifted (`||` where the export uses `??`). The argument for
   // extracting `review-run-evidence.mjs` applies verbatim here.
+  //
+  // A REVIEW RECOVER IS REFUSED ON A CONFLICTING PR (K-MERGE-11, kanon#1905). Every
+  // `recover` below re-dispatches the Reviewer, and on a conflicting head that buys a paid
+  // review of a commit the conflict fix will replace. Worse, the same head gives the same
+  // `recover` every sweep, so a PR the rebase lane already failed at never reached the
+  // `merge-state` escalation further down. `rebaseAttempted === false` waited above, so a
+  // conflicting PR here is one the lane has tried or whose attempt could not be read: it
+  // gets that escalation now. `UNKNOWN` waits first, for the reason the escalation's own
+  // note gives. `review-recovery.mjs` asks the same question before its own re-dispatch.
+  // Only the recovers are guarded: `changes-requested` and the check gates keep their
+  // order, and a PR that is not conflicting is untouched.
+  const conflictOverRecover = (verdict) => {
+    if (conflictState(pr) !== 'conflicting') return verdict;
+    if (pr.mergeStateStatus === 'UNKNOWN') return wait('merge-state-unknown', 'GitHub is still computing mergeability');
+    return conflictEscalation();
+  };
   const onHead = pr.reviews.filter((r) => evidenceSha(r) === pr.headSha);
   // The Reviewer's reviews: its App's login and, from L4, its role marker (plan 0005 §3.3).
   const byReviewer = (r) => asRole('Reviewer', { login: r.author, expected: reviewer, body: r.body });
@@ -834,15 +854,15 @@ export function mergeVerdict(pr, { escalations, implementer = implementerLogin()
       && r.reviewedSha && r.reviewedSha !== pr.headSha);
     if (misattributed.length) {
       const read = misattributed.map((r) => `\`${String(r.reviewedSha).slice(0, 7)}\``).join(', ');
-      return recover('review-misattributed',
-        `GitHub filed ${reviewer}'s review under \`${pr.headSha.slice(0, 7)}\` because that was the head when it was SUBMITTED, but the run read ${read} — the head moved mid-review, so this is not evidence about this commit (RA-1680)`);
+      return conflictOverRecover(recover('review-misattributed',
+        `GitHub filed ${reviewer}'s review under \`${pr.headSha.slice(0, 7)}\` because that was the head when it was SUBMITTED, but the run read ${read} — the head moved mid-review, so this is not evidence about this commit (RA-1680)`));
     }
     const elsewhere = pr.reviews.some(byReviewer);
     // RECOVERABLE either way: a review that never happened, and one attached to a
     // superseded commit, are both fixed by asking for a review of THIS commit.
-    return recover('no-review-on-head', elsewhere
+    return conflictOverRecover(recover('no-review-on-head', elsewhere
       ? `${reviewer} has reviewed, but not commit \`${pr.headSha.slice(0, 7)}\` — the approval is stale`
-      : `${reviewer} has not reviewed this commit`);
+      : `${reviewer} has not reviewed this commit`));
   }
   // ── TWO VERDICTS ON ONE COMMIT, AND ORDERING DECIDING WHICH WINS (RA-1334) ──
   //
@@ -902,7 +922,7 @@ export function mergeVerdict(pr, { escalations, implementer = implementerLogin()
     // only after CI settles, so the reason he used to post a COMMENT is gone — which
     // makes this an anomaly rather than the normal case, and a re-dispatch the right
     // response to it.
-    return recover('comment-verdict', `${reviewer}'s latest review on this commit is ${latestByReviewer.state}, not APPROVED — a re-review should convert it (RA-378)`);
+    return conflictOverRecover(recover('comment-verdict', `${reviewer}'s latest review on this commit is ${latestByReviewer.state}, not APPROVED — a re-review should convert it (RA-378)`));
   }
 
   // Every check that ran must have passed, and nothing may still be running —
@@ -1062,7 +1082,7 @@ export function mergeVerdict(pr, { escalations, implementer = implementerLogin()
     // that this function admits a PR the lane refuses, that PR would wait forever, and
     // the test is what makes the divergence red instead of silent.
     // `rebaseAttempted === false` already waited, ahead of every escalating gate (RA-2238).
-    return stop('merge-state', `${CONFLICT_WHY}. \`agent-rebase.yml\` ${pr.rebaseAttempted === null ? 'may already have attempted this head — its comments could not be read, and an unread answer escalates rather than stalls' : 'has already attempted this head and it still conflicts'}`);
+    return conflictEscalation();
   }
   // ── `UNSTABLE` IS NOT ALWAYS A VERDICT EITHER (RA-1773, RA-1319) ─────────────────
   // It means a NON-required check is pending or failing — and every check this function
@@ -1184,13 +1204,23 @@ const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)
 const UNREPORTED_STATES = new Set(['PENDING', 'EXPECTED']);
 
 /**
+ * The entries of a `gh api --paginate --slurp` answer, which is an array of pages, or `null`
+ * when it or any page is not a list (an error object is not an empty page) (kanon#1896).
+ * @param {unknown} slurped @returns {any[] | null}
+ */
+const pagesOf = (slurped) =>
+  Array.isArray(slurped) && slurped.every(Array.isArray) ? slurped.flat() : null;
+
+/**
  * Gather one PR into the shape `mergeVerdict` expects.
  *
  * `opts` exists so a test can put a stubbed `gh` on PATH and assert the calls that are
  * actually made. Asserting on the source instead is what let the 100-file cap ship.
  */
 export function readPr(number, repo, opts = {}) {
-  const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', ...opts });
+  // Every page of the reviews, bodies and all, outgrows `execFileSync`'s 1 MiB default on a
+  // long PR (kanon#1896), as `force-push-notice.mjs` found reading the same listing.
+  const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
   const meta = JSON.parse(
     gh(['pr', 'view', String(number), '--repo', repo, '--json',
         `number,author,state,isDraft,labels,headRefOid,statusCheckRollup,title,body,closingIssuesReferences,commits,${CONFLICT_JSON}`]),
@@ -1209,7 +1239,13 @@ export function readPr(number, repo, opts = {}) {
     .split('\n').map((f) => f.trim()).filter(Boolean);
   // `commit_id` per review, which `gh pr view --json reviews` does not expose — and
   // it is the whole point: an approval is evidence about ONE commit.
-  const reviews = JSON.parse(gh(['api', `repos/${repo}/pulls/${number}/reviews?per_page=100`]));
+  //
+  // EVERY PAGE (kanon#1896). Reviews are listed oldest first, so a first page of 100 drops
+  // the NEWEST, and a `CHANGES_REQUESTED` filed after an approval of the same head would be
+  // invisible to the contradictory-verdicts rule below. `--slurp` makes the pages one JSON
+  // array of pages, which `--paginate` alone does not; a page that is not a list throws.
+  const reviews = pagesOf(JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${number}/reviews?per_page=100`])));
+  if (!reviews) throw new Error(`#${number}: the reviews listing is not a list of pages`);
   // Runs attached to the head SHA, for the startup-failure rule above.
   //
   // THREE-STATE, like `rebaseAttempted` (RA-2256). `[]` is "listed, nothing failed"; `null`
@@ -1242,10 +1278,11 @@ export function readPr(number, repo, opts = {}) {
   // THE HEAD'S COMMIT STATUSES, newest first as the API lists them, for the implementer
   // status (plan 0005 §3.3). `null` on a failed read, which `mergeVerdict` waits on: an empty
   // list would read as "no status", which only skips, but an unread one is not an answer.
+  // Every page, as `kanon status --pr` reads them (kanon#1896): a cut drops the oldest.
   let headStatuses = null;
   try {
-    const listed = JSON.parse(gh(['api', `repos/${repo}/commits/${meta.headRefOid}/statuses?per_page=100`]));
-    headStatuses = Array.isArray(listed)
+    const listed = pagesOf(JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/commits/${meta.headRefOid}/statuses?per_page=100`])));
+    headStatuses = listed
       ? listed.map((s) => ({ context: s.context, state: s.state, creator: s.creator?.login ?? '' }))
       : null;
   } catch (e) {
