@@ -70,6 +70,7 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 ## `K-WORK-23`
 
 - **2026-10-21.** No longer prose only for the tracking issue: the brief guard reads issue `<n>` for each `docs/projects/<n>.md` and fails when it lacks a kind label, isn't on the bucket that matches it, or carries `project:<n>`. Kanon's one brief's tracking issue had no kind label. [#1245](https://github.com/yedeya-labs/kanon/issues/1245)
+- **2026-12-13.** No longer prose only for a planned item: the brief guard fails a standard brief's decomposition item that carries no `enhancement`, `bug` or `pipeline-improvement` label, or no `**Labels:**` at all, and names the item. A pre-standard brief skips the check. Before, the guard said it checked each item's labels and read none of them, so an item with no kind label was filed invisible to every query that counts work by kind. [#1873](https://github.com/yedeya-labs/kanon/issues/1873)
 
 ## `K-WORK-24`
 
@@ -253,6 +254,7 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 ## `K-PROJ-9`
 
 - **2026-11-06.** `qa:human-action` also marks an item reserved for a person or a local session rather than the Implementer, the Owner's decision on #1566: never dispatched either, its pull request opens with `## Plan` (`K-AGENT-13`) and closes it. The label's description says so too. [#1660](https://github.com/yedeya-labs/kanon/issues/1660)
+- **2026-12-13.** The brief guard also fails a standard brief's decomposition item with no kind label (`K-WORK-23`), and the enforcement says so. A pre-standard brief skips the check. [#1873](https://github.com/yedeya-labs/kanon/issues/1873)
 
 ## `K-PROJ-11`
 
