@@ -51,6 +51,7 @@ The library scripts that decide a verdict, gate a lane, mint or narrow what a to
 - `^scripts/incremental-review\.mjs$` `pipeline` `always` — how much of a pull request a re-review reads
 - `^scripts/lane-gate\.mjs$` `auth` `always` — the membership gate every lane runs before it mints a token (`K-AGENT-45`)
 - `^scripts/caller-pin\.mjs$` `pipeline` `always` — which Kanon release a lane runs, with its token, when started from another branch
+- `^scripts/lib/upgrade-target\.mjs$` `pipeline` `always` — which Kanon release the upgrade lane carries a repository to, and so which code an agent installs into its judging workflows: under `candidates`, only a candidate the Reporter App's `kanon-e2e` check run passed (`[LANE-23]`; the Owner's decision on #1916, 2026-12-22)
 - `^scripts/app-register\.mjs$` `auth` `always` — the App logins, read from the register, by which the gates tell an agent's work from a person's
 - `^scripts/lib/role-marker\.mjs$` `auth` `always` — the role marker and the implementer status the Merger requires on a head
 - `^scripts/lib/oidc-subject\.mjs$` `auth` `always` — the OIDC subject the store roles trust
@@ -76,7 +77,7 @@ Code Kanon's own workflows run from this tree, on the branch they run on, with a
 - `^scripts/lib/app-extras\.mjs$` `auth` `always` — imported by the App check: the extra App permissions the adoption record declares, which widen what an App is held to (`K-AGENT-3`)
 - `^scripts/move-pins\.mjs$` `pipeline` `always` — the pin job's edit: `release-please.yml`'s `pins` job runs it with the Releaser's key, and opens the pull request that moves Kanon's pins to a candidate (plan 0009 S4)
 - `^scripts/pin-lane-check\.mjs$` `pipeline` `always` — the pin job's check of the moved callers: it runs the candidate's `lane-check` on them, and its list decides whether the pin pull request opens as a draft (kanon#1074)
-- `^scripts/lib/(capability-watch|deploy-declaration|digest-audience|exemptions|overseer-install|reference-deploy|upstream-findings)\.mjs$` `pipeline` `always` — imported by the pin job's check, through `lane-check` (`actions/lane-check/lane-check.mjs` and its `declarations.mjs`): the declarations lane-check reads
+- `^scripts/lib/(capability-watch|deploy-declaration|digest-audience|exemptions|kanon-upgrades|overseer-install|reference-deploy|upstream-findings)\.mjs$` `pipeline` `always` — imported by the pin job's check, through `lane-check` (`actions/lane-check/lane-check.mjs` and its `declarations.mjs`): the declarations lane-check reads
 - `^scripts/lib/cli-entry\.mjs$` `pipeline` `always` — imported by every entry here: whether a module runs as a command
 - `^scripts/lib/code-areas\.mjs$` `pipeline` `always` — imported by the membership gate
 - `^scripts/lib/test-conventions\.mjs$` `pipeline` `always` — imported by the membership gate, through the code areas

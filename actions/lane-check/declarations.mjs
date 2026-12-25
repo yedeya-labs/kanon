@@ -6,7 +6,8 @@
 // whether the Overseer is installed, held to the callers (plan 0004 step 13), and where its
 // upstream findings go (kanon#423), and that a record sending them has the telemetry collector's
 // caller to send them (plan 0006 §3.1, kanon#585), and whether the Overseer runs the capability
-// watch (kanon#477),
+// watch (kanon#477), and whether the upgrade lane carries each Kanon release here (`[LANE-22]`,
+// project #1718),
 // and the code areas in the stack document, `docs/qa/stack.md`'s `## Code areas`
 // (`K-LAYOUT-17`, kanon#54), which the guards and the code-audit lane read.
 //
@@ -42,6 +43,7 @@ import { codeAreasDefaults, readCodeAreas } from '../../scripts/lib/code-areas.m
 import { checkOverseerInstall } from '../../scripts/lib/overseer-install.mjs';
 import { checkUpstreamSent, readUpstreamFindings } from '../../scripts/lib/upstream-findings.mjs';
 import { readCapabilityWatch } from '../../scripts/lib/capability-watch.mjs';
+import { readKanonUpgrades } from '../../scripts/lib/kanon-upgrades.mjs';
 import { APP_GRANTS, APP_REGISTER, appShape, parseAppRegister, parsePersonas, registerFootnotes } from '../../scripts/app-register.mjs';
 import { ADOPTION_RECORD, readAppExtras } from '../../scripts/lib/app-extras.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -68,6 +70,7 @@ export const declarationFindings = (overseer, register, root, telemetry = false)
       readProductionPromotion(root);
       readUpstreamFindings(root);
       readCapabilityWatch(root);
+      readKanonUpgrades(root);
       return [];
     }],
     // Only `## Code areas`: the other sections are checked by lane-check itself, and only when a
