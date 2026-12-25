@@ -115,7 +115,7 @@ function run(w: World, { apply = true, pins = new Map([['v1.2.0', ['.github/work
   const lines: string[] = [];
   let error: Error | null = null;
   try {
-    upgradeLane({ repo: REPO, lead: LEAD, persona: null, apply, readRun: g.readRun, api: g.api, gh: g.gh, pins: () => pins, say: (l: string) => lines.push(l) });
+    upgradeLane({ repo: REPO, lead: LEAD, apply, readRun: g.readRun, api: g.api, gh: g.gh, pins: () => pins, say: (l: string) => lines.push(l) });
   } catch (e) {
     error = e as Error;
   }

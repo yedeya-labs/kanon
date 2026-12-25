@@ -15,9 +15,10 @@
 //  4. THE ISSUE. The lane's own upgrade issue is one the Author App opened that carries the
 //     marker `<!-- kanon:upgrade target=<tag> -->`; nothing else is, whatever its title. A marker
 //     copied into an issue anyone else opened counts toward nothing (the Owner's change 1).
-//     - none open: it files one, on Development Automation, labelled `agent:implement` — unless
-//       its own issue for this same target was closed as not planned, which is a person skipping
-//       that release: then it files nothing until a newer target (the Owner's change 2);
+//     - none open: it files one, on the pipeline's milestone (`plan()`), labelled
+//       `agent:implement` — unless its own issue for this same target was closed as not planned,
+//       which is a person skipping that release: then it files nothing until a newer target (the
+//       Owner's change 2);
 //     - one open at the target or a later one: it changes nothing;
 //     - one open at an older target that no open pull request closes: it retargets it (its title,
 //       its body with its marker, written again for the new target, and one comment);
@@ -145,12 +146,12 @@ export function issueBody({ target, pin, why, choice }) {
 
 /**
  * One run of the lane.
- * @param {{ repo: string, lead: string, persona: string | null, apply: boolean, readRun: Gh,
+ * @param {{ repo: string, lead: string, apply: boolean, readRun: Gh,
  *   api: (path: string) => any, gh: Gh, pins: () => Map<string, string[]>, say: (line: string) => void }} io
  *   `readRun`: `gh` with the workflow token, for the record; `api`: a REST GET of Kanon's public
  *   repository, for the target; `gh`: the Author App's token, for the issues.
  */
-export function upgradeLane({ repo, lead, persona, apply, readRun, api, gh, pins, say }) {
+export function upgradeLane({ repo, lead, apply, readRun, api, gh, pins, say }) {
   /** @type {string[]} */
   const notes = [];
   const choice = readKanonUpgradesFrom(repo, readRun, (l) => notes.push(l));
@@ -167,7 +168,6 @@ export function upgradeLane({ repo, lead, persona, apply, readRun, api, gh, pins
   }
   const target = r.target;
   say(`Target: \`${target}\` — ${r.why}.`);
-  const sign = (/** @type {string} */ body) => signed(body, 'Lead', persona);
   const title = `${TITLE} ${target}`;
 
   const open = ownIssues(jsonLines(gh(['api', '--paginate', `repos/${repo}/issues?state=open&per_page=100`, '--jq', ISSUE_JQ])), lead);
@@ -193,15 +193,15 @@ export function upgradeLane({ repo, lead, persona, apply, readRun, api, gh, pins
       }
       const body = [notedMarker(target), `\`${target}\` is out, later than this issue's \`${at}\`: ${r.why}. ${prs.length > 1 ? 'Pull requests' : 'Pull request'} ${by} already ${prs.length > 1 ? 'close' : 'closes'} this issue at \`${at}\`, so the lane changes nothing here. Once it merges, the next run files the upgrade to \`${target}\`.`].join('\n');
       if (!apply) { say(`Would note \`${target}\` on #${issue.number}, which ${by} closes (dry run).`); return; }
-      gh(['issue', 'comment', String(issue.number), '--repo', repo, '--body', sign(body)]);
+      gh(['issue', 'comment', String(issue.number), '--repo', repo, '--body', signed(body, 'Lead', appPersona('Lead'))]);
       say(`Noted \`${target}\` on #${issue.number}, the upgrade to \`${at}\`, which ${by} closes.`);
       return;
     }
     if (!apply) { say(`Would retarget #${issue.number} from \`${at}\` to \`${target}\` (dry run).`); return; }
     // The body is the lane's own, so it is written again for the new target, marker and all: a
     // body that kept the old target's words beside the new marker would say two things.
-    gh(['issue', 'edit', String(issue.number), '--repo', repo, '--title', title, '--body', sign(issueBody({ target, pin: r.pin, why: r.why, choice }))]);
-    gh(['issue', 'comment', String(issue.number), '--repo', repo, '--body', sign(`Retargeted from \`${at}\` to [\`${target}\`](https://github.com/${KANON_REPO}/releases/tag/${target}): ${r.why}. No open pull request closes this issue, so it now asks for \`${target}\`, from the pin \`${r.pin}\`.`)]);
+    gh(['issue', 'edit', String(issue.number), '--repo', repo, '--title', title, '--body', signed(issueBody({ target, pin: r.pin, why: r.why, choice }), 'Lead', appPersona('Lead'))]);
+    gh(['issue', 'comment', String(issue.number), '--repo', repo, '--body', signed(`Retargeted from \`${at}\` to [\`${target}\`](https://github.com/${KANON_REPO}/releases/tag/${target}): ${r.why}. No open pull request closes this issue, so it now asks for \`${target}\`, from the pin \`${r.pin}\`.`, 'Lead', appPersona('Lead'))]);
     say(`Retargeted #${issue.number} from \`${at}\` to \`${target}\`.`);
     return;
   }
@@ -220,7 +220,7 @@ export function upgradeLane({ repo, lead, persona, apply, readRun, api, gh, pins
     throw new Error(`no open milestone titled "${PIPELINE_MILESTONE}" could be read in ${repo}, where the upgrade issue goes (K-WORK-4): create it, and the next run files the upgrade to \`${target}\`. It filed nothing.`);
   }
   if (!apply) { say(`Would file "${title}" on ${routed.milestone}, labelled \`${LABEL}\` (dry run).`); return; }
-  const url = gh(['issue', 'create', '--repo', repo, '--title', title, '--body', sign(issueBody({ target, pin: r.pin, why: r.why, choice })), ...routed.args]).trim();
+  const url = gh(['issue', 'create', '--repo', repo, '--title', title, '--body', signed(issueBody({ target, pin: r.pin, why: r.why, choice }), 'Lead', appPersona('Lead')), ...routed.args]).trim();
   say(`Filed ${url}, "${title}", on ${routed.milestone}, labelled \`${LABEL}\`.`);
 }
 
@@ -279,7 +279,7 @@ if (isCliEntry(import.meta.url)) {
   };
   try {
     upgradeLane({
-      repo: REPO, lead: appLogin('Lead'), persona: appPersona('Lead'), apply: APPLY,
+      repo: REPO, lead: appLogin('Lead'), apply: APPLY,
       readRun, api, gh, pins: () => callerPins(githubTexts(process.cwd())), say,
     });
     if (!APPLY) say('_A dry run: tick `apply` on a dispatch to write._');
