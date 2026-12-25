@@ -49,6 +49,7 @@ import { artifactRetentionNote, readArtifactCostRows } from './lib/telemetry-art
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { beforeApply } from './lib/labels.mjs';
 import { DECISION_LABEL } from './lib/decision-asks.mjs';
+import { MEMBER_ASSOCIATIONS, decide } from './lane-gate.mjs';
 
 const REPO = process.env.GITHUB_REPOSITORY;
 const APPLY = process.argv.includes('--apply') || process.env.APPLY === '1';
@@ -79,8 +80,8 @@ export const norm = (login) => (login || '').replace(/\[bot\]$/, '');
 // EXPORTED so a lane can assert its minted App slug against it the way the sweep's own
 // workflow does for `sweepLogin()` (RA-918). This is the login the classifier actually
 // hinges on — `never-ran` and `answered` are both decided by whether a comment's author
-// equals it — and a wrong value fails toward ACTION: `isBot` treats an unrecognised login
-// as human, which is the re-dispatch path.
+// equals it — and a wrong value reads the agent's own word as nobody's, so its issue reads
+// `never-ran`, which is the re-dispatch path.
 //
 // BOTH LOGINS ARE READ ON CALL, NOT WHEN THE MODULE LOADS (kanon#1321), as `botLogins()` is
 // (kanon#1316). The project digest, `implement-crash.mjs` and `backlog-feed.mjs` import this
@@ -95,16 +96,14 @@ export const agentLogin = () => appLogin('Implementer');
 // then holds slugs rather than the suggested names it once listed (the table said
 // `example-triage-fix`; the bot comments as `example-implementer`), and which
 // fails loudly on a missing or malformed row. A mismatch here is silent and expensive —
-// `isSweep` collapses back to the marker, and because isBot() treats an unknown
-// login as human, a markerless sweep comment would read as a human reply and reach
-// the re-dispatch path. See RA-918.
+// none of the sweep's own comments counts as a re-dispatch, so its attempts are never
+// bounded. See RA-918.
 /** The sweep's own login, the Lead App's. Throws, naming the role, when the register lacks its row. */
 export const sweepLogin = () => appLogin('Lead');
 
 // There is no reliable is-a-bot flag on this payload, so the bots are named. An
-// UNKNOWN login is therefore treated as human, which errs toward re-dispatching
-// (bounded by MAX_REDISPATCH) rather than toward stalling forever — the failure
-// this script exists to end.
+// UNKNOWN login is not one of them, and not a person's word either until its author is
+// known to be a member (`authorKind`, kanon#1902).
 //
 // The project's own Apps come from the register (RA-2701), by ROLE. The six roles named
 // cover every Kanon App: since plan 0005's L4 the Merger is a role of the Judge App, so its
@@ -174,6 +173,96 @@ export function listedBotLogins(path = APP_REGISTER) {
  */
 export function registerBotLogins(register) {
   return new Set([...BOT_ROLES.flatMap((role) => (register.get(role) ? [register.get(role)] : [])), ...GITHUB_BOTS]);
+}
+
+// ── WHOSE COMMENTS COUNT (kanon#1902, `K-AGENT-45`) ──────────────────────────────
+// On a public repository anyone can comment, and a comment moves this script: a person's answer
+// starts a paid run, and a person's objection holds the issue. So a comment is read only when a
+// member or one of the register's Apps wrote it. Everyone else's is dropped before anything
+// reads the conversation: a stranger's, and a bot's outside the register, `github-actions` and
+// `dependabot` included. Dropped, not only "not a person": the last word is what `answered` and
+// `in-flight` read, so a stranger's comment left in would bury a member's answer.
+//
+// A MEMBER IS WHO THE MEMBERSHIP GATE SAYS: an `author_association` of `MEMBER_ASSOCIATIONS`,
+// else triage access or more. The second is needed because GitHub shows a private organisation
+// membership only to a token that may read it: the same comment is `MEMBER` to a member's token
+// and `CONTRIBUTOR` to another, so by association alone the Owner's own answer could be nobody's.
+// The lookup is the gate's own, and needs only the Metadata read every token holds.
+//
+// WHAT ISN'T KNOWN IS NEVER "NOT A MEMBER" (`K-PRIN-10`). A comment with no association, or whose
+// author's lookup failed, is `unread`: it stays in the conversation, and `classify` holds the issue.
+
+/** Is it a member by its `author_association`? Null when the payload carries none. */
+export const memberByAssociation = (/** @type {string|null|undefined} */ association) =>
+  (association ? MEMBER_ASSOCIATIONS.includes(association) : null);
+
+/**
+ * Whose word a comment is: `app`, one of the register's; `member`, a person who is one; `ignored`,
+ * anyone else's; or `unread`, when whether a member wrote it couldn't be read.
+ * @param {{ login?: string|null, association?: string|null, member?: boolean|null }} c
+ *   `member` is the permission lookup's answer, when one was asked (`withMembers`)
+ * @param {(login: string) => boolean} [bot]
+ * @returns {'app' | 'member' | 'ignored' | 'unread'}
+ */
+export function authorKind(c, bot = isBot) {
+  const login = norm(c.login);
+  if (GITHUB_BOTS.includes(login)) return 'ignored';
+  if (bot(login)) return 'app';
+  if (/\[bot\]$/.test(c.login ?? '')) return 'ignored';
+  const member = c.member === undefined ? memberByAssociation(c.association) : c.member;
+  if (member === null) return 'unread';
+  return member ? 'member' : 'ignored';
+}
+
+/** A person's comment, or one that may be: every kind but an App's and an ignored one. */
+export const isPersons = (c, bot = isBot) => ['member', 'unread'].includes(authorKind(c, bot));
+
+/** The authors only the permission lookup can settle: people whose association isn't a member's. */
+export const loginsToAsk = (rows, bot = isBot) => [...new Set(rows
+  .filter((c) => norm(c.login) && c.member === undefined && memberByAssociation(c.association) === false
+    && !GITHUB_BOTS.includes(norm(c.login)) && !/\[bot\]$/.test(c.login) && !bot(norm(c.login)))
+  .map((c) => c.login))];
+
+/** The REST path of the gate's permission lookup. */
+export const permissionPath = (repo, login) => `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`;
+
+/** The lookup's answer, as the gate decides it, or null when it doesn't say. */
+export function memberByPermission(login, answer) {
+  const permissions = answer?.user?.permissions;
+  if (!permissions || typeof permissions !== 'object') return null;
+  return decide({ login, source: 'commenter' }, {
+    registeredApps: () => new Map(),
+    permissionOf: () => ({ permissions, role_name: answer.role_name }),
+  }).member;
+}
+
+/** What a failed lookup says: a 404 is GitHub's "is not a user", so no member; else unread. */
+const memberOnFailure = (e) => (e?.status === 404 || /\bHTTP 404\b/.test(`${e?.stderr ?? ''} ${e?.message ?? ''}`) ? false : null);
+
+/** The rows, each asked author's carrying the lookup's answer. */
+export const withMembers = (rows, asked) =>
+  rows.map((c) => (c.member === undefined && asked.has(c.login) ? { ...c, member: asked.get(c.login) } : c));
+
+/**
+ * The rows with every author the lookup must settle settled, read through `get`, for a reader that
+ * answers with promises. A 404 is marked `expected`: it is an answer, not a failed read.
+ * @template {{ login?: string|null, association?: string|null, member?: boolean|null }} T
+ * @param {T[]} rows
+ * @param {{ repo: string, get: (path: string) => unknown, bot?: (login: string) => boolean }} io
+ * @returns {Promise<T[]>}
+ */
+export async function resolveMembers(rows, { repo, get, bot = isBot }) {
+  const asked = new Map();
+  for (const login of loginsToAsk(rows, bot)) {
+    try {
+      asked.set(login, memberByPermission(login, await get(permissionPath(repo, login))));
+    } catch (e) {
+      const member = memberOnFailure(e);
+      if (member === false && e && typeof e === 'object') /** @type {any} */ (e).expected = true;
+      asked.set(login, member);
+    }
+  }
+  return withMembers(rows, asked);
 }
 
 // The marker is how the sweep recognises its own past comments. Changing it resets
@@ -342,6 +431,18 @@ export const terminalVerdict = (issue, lane) => {
 export const isLaneComment = (body, lane) =>
   body.includes(MARKER) &&
   (body.includes(laneTag(lane)) || (lane.legacy && !ANY_LANE_TAG.test(body)));
+
+/** Is this comment one of THIS lane's re-dispatches (kanon#1902)? The Lead's App wrote it, under the
+ *  Lead's role marker, and it carries the lane's: a marker any commenter can copy proves nothing
+ *  on its own (kanon#1399). A register with no Lead row (`sweep` null) names no author, so none
+ *  is, and `classify` holds the issue rather than count from nothing. */
+export const isOwnDispatch = (c, lane, sweep = sweepLogin()) =>
+  sweep != null && asRole('Lead', { login: c.login, expected: sweep, body: c.body }) && isLaneComment(c.body, lane);
+
+/** When each of this lane's re-dispatches was made, epoch-ms: the markers the unreached discount
+ *  pairs rows with, by the attempt count's own test, so a copied marker discounts nothing. */
+export const ownDispatchTimes = (comments, lane, sweep = sweepLogin()) =>
+  comments.filter((c) => isOwnDispatch(c, lane, sweep)).map((c) => Date.parse(c.createdAt));
 
 /** Should this run withhold every `stop()`? Pure, and exported, because the decision
  *  is the thing worth testing and `main` cannot be reached without `gh` — the same
@@ -610,7 +711,7 @@ export const READ_SHAPES = {
   // `labels[].name` feeds the terminal-verdict check (RA-1380). `body` is fetched only for
   // a decomposing lane, so it is not asserted here: absent is its normal state elsewhere.
   'issue list': ['[].number', '[].title', '[].createdAt', '[].labels', '[].labels[].name'],
-  'issue comments': ['comments', 'comments[].body', 'comments[].createdAt', 'comments[].author.login'],
+  'issue comments': ['comments', 'comments[].body', 'comments[].createdAt', 'comments[].author.login', 'comments[].authorAssociation'],
   // One page of `actions/runs` (kanon#1410), read by `liveRunsByIssue`.
   'run list': [
     'workflow_runs', 'workflow_runs[].id', 'workflow_runs[].event', 'workflow_runs[].status',
@@ -689,13 +790,24 @@ function openDispatchedIssues(lane) {
  *  SCOPED TO THE RUN, and safe because nothing re-reads an issue's comments after the
  *  sweep writes one: `redispatch()` posts its marker inside the act loop, which runs
  *  after every verdict is classified, and no verdict is recomputed. */
-export function makeCommentsReader({ json = ghJson, onPayload = () => {} } = {}) {
+export function makeCommentsReader({ json = ghJson, onPayload = () => {}, bot = isBot } = {}) {
   const cache = new Map();
+  // Each author the association doesn't settle, asked once a run (kanon#1902).
+  const asked = new Map();
   return (number) => {
     if (cache.has(number)) return cache.get(number);
     const payload = json(['issue', 'view', String(number), '--repo', REPO, '--json', 'comments']);
     onPayload(payload);
-    const out = commentRows(payload.comments);
+    const rows = commentRows(payload.comments);
+    for (const login of loginsToAsk(rows, bot)) {
+      if (asked.has(login)) continue;
+      try {
+        asked.set(login, memberByPermission(login, json(['api', permissionPath(REPO, login)])));
+      } catch (e) {
+        asked.set(login, memberOnFailure(e));
+      }
+    }
+    const out = withMembers(rows, asked);
     cache.set(number, out);
     return out;
   };
@@ -703,12 +815,14 @@ export function makeCommentsReader({ json = ghJson, onPayload = () => {} } = {})
 
 /**
  * Comments as `classify` reads them, from `gh issue view --json comments`'s shape, which the
- * GraphQL `comments` connection shares: the author's login without `[bot]`, when, and the body.
- * @param {Array<{ author?: { login?: string } | null, createdAt?: string, body?: string }> | null | undefined} comments
+ * GraphQL `comments` connection shares: the author's login without `[bot]`, how the author is
+ * associated with the repository (null when the payload doesn't say), when, and the body.
+ * @param {Array<{ author?: { login?: string } | null, authorAssociation?: string, createdAt?: string, body?: string }> | null | undefined} comments
  */
 export function commentRows(comments) {
   return (comments ?? []).map((c) => ({
     login: norm(c.author?.login),
+    association: c.authorAssociation ?? null,
     createdAt: c.createdAt,
     body: c.body || '',
   }));
@@ -734,7 +848,7 @@ const DISPATCHABLE = ['never-ran', 'answered', 'ran-empty'];
  * The verdict on one issue in one lane: `classifyReading`'s, held when a read it rests on
  * failed (kanon#1904, `K-PRIN-10`).
  *
- * TWO READS MAY HAVE FAILED, and each is a fact the verdict needed:
+ * THREE READS MAY HAVE FAILED, and each is a fact the verdict needed:
  *   · `runsUnread` — the queued and in-progress runs (kanon#1410). A live run outranks every
  *     reading that acts, `never-ran`, `answered`, `ran-empty`, `too-big`, `undelivered` and
  *     `exhausted`, so with the list unread any verdict that acts may be acting on an issue
@@ -742,6 +856,12 @@ const DISPATCHABLE = ['never-ran', 'answered', 'ran-empty'];
  *   · `eventsUnread` — when the trigger label was last applied, read only for an issue whose
  *     latest run hit its cap (RA-1781). A label applied after that run is a re-run under way,
  *     so `too-big` cannot tell a re-run to leave alone from a cap to stop.
+ *   · a comment's author (`authorsUnread` on the verdict, kanon#1902): whether a member wrote it
+ *     decides whether it answers the agent, holds the issue, or is nobody's word.
+ * And one fact may not exist: A REGISTER WITH NO LEAD ROW (`sweep: null`) says whose comments the
+ * sweep's own are to nobody, so its attempts can't be counted. The Owner's decision on kanon#1902
+ * is to act on nothing and say the row is missing. The sweep's `main` never gets here without the
+ * row: `botLogins()` stops it by name. The digest and the status view do, and read the same hold.
  * Either way the verdict keeps its state, which is what the sweep could read, and acts on
  * nothing: `act: null`, with `held` naming the read. Never a dispatch, which pays for the
  * same run twice or into the same cap, and never a stop, which strands a run under way.
@@ -754,6 +874,8 @@ const DISPATCHABLE = ['never-ran', 'answered', 'ran-empty'];
 export function classify(issue, comments, hasPr, opts = {}) {
   const v = classifyReading(issue, comments, hasPr, opts);
   if (!v.act) return v;
+  if (opts.sweep === null) return { ...v, act: null, held: 'lead' };
+  if (v.authorsUnread) return { ...v, act: null, held: 'authors' };
   if (opts.runsUnread) return { ...v, act: null, held: 'runs' };
   if (opts.eventsUnread && v.state === 'too-big') return { ...v, act: null, held: 'events' };
   return v;
@@ -830,11 +952,19 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   // Normalise HERE, not only at fetch time: the comparison is the thing that must
   // be robust, so a caller handed a differently-shaped payload cannot reintroduce
   // the "every agent comment looks absent" bug.
-  comments = comments.map((c) => ({ ...c, login: norm(c.login) }));
+  //
+  // AND DROP WHAT NOBODY WHO COUNTS WROTE, before anything reads the conversation (kanon#1902,
+  // `authorKind`): a stranger's comment, or a bot's outside the register, is no answer, no hold,
+  // no re-dispatch and no last word.
+  comments = comments
+    .map((c) => ({ ...c, login: norm(c.login), kind: authorKind(c, bot) }))
+    .filter((c) => c.kind !== 'ignored');
+  const authorsUnread = comments.filter((c) => c.kind === 'unread').length;
+  const byPerson = (c) => c.kind !== 'app';
 
-  // Attempts are counted by MARKER; the sweep's comments are excluded from the
-  // conversation by EITHER its login or the marker, so neither signal alone is
-  // load-bearing.
+  // Attempts are counted by the Lead's own marked comments (`isOwnDispatch`); the sweep's
+  // comments are excluded from the conversation by EITHER its login or the marker, so
+  // neither signal alone is load-bearing there.
   //
   // TWO PREDICATES, DELIBERATELY (RA-1336). `isSweep` must exclude EVERY lane's sweep
   // comments from the conversation — a triage-lane comment on an issue that also
@@ -842,7 +972,7 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   // reply would trip `humanRepliedToSweep` and hold the issue forever. Counting, by
   // contrast, must be per-lane: attempts in one lane are not attempts in the other.
   const isSweep = (c) => isSweepComment(c, sweep);
-  const sweepComments = comments.filter((c) => isLaneComment(c.body, lane));
+  const sweepComments = comments.filter((c) => isOwnDispatch(c, lane, sweep));
   const dispatched = sweepComments.length;
   // CHARGED = DISPATCHED − NEVER REACHED THE MODEL. Floored at 0: the store is read
   // over a window and the comments over all time, so a stale or over-broad read must
@@ -868,9 +998,8 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   // objection as absence and dispatched again on the next tick.
   const after = (a, b) => a && b && Date.parse(a.createdAt) > Date.parse(b.createdAt);
   // Asked over the WHOLE conversation, not just its tail: a hold that depended on
-  // `last` was cleared by any later third-party comment (a Reviewer scope note, a
-  // github-actions comment), re-arming the dispatch the human had just objected to
-  // — and the comment it then posted asserted "silence means the run never
+  // `last` was cleared by any later App's comment (a Reviewer scope note), re-arming
+  // the dispatch the human had just objected to — and the comment it then posted asserted "silence means the run never
   // happened" about an issue a human had explicitly held.
   //
   // THE HOLD IS PER-LANE, AND THAT IS A RULING, NOT A SIDE EFFECT (RA-1383). `lastSweep`
@@ -892,9 +1021,13 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   // A bounded wasted run beats an unbounded silent hold. `tests/unit/dispatch-sweep.
   // test.ts` pins this ("the human-held hold is per-lane"); changing the ruling means
   // changing that test and this paragraph together.
+  //
+  // ONLY A MEMBER'S REPLY HOLDS (the Owner's decision on kanon#1902). RA-1383 read anyone's, so
+  // on a public repository a stranger could hold any issue the sweep had spoken on. A
+  // non-member's "stop, this needs design" is data, not an instruction (`K-AGENT-45`).
   const humanRepliedToSweep = Boolean(
     lastSweep &&
-    conversation.some((c) => !bot(c.login) && after(c, lastSweep)) &&
+    conversation.some((c) => byPerson(c) && after(c, lastSweep)) &&
     !after(lastAgent, lastSweep));
 
   // UNMARKED IS NAMED, NOT ONLY SILENT (kanon#380). Since L4 `byAgent` needs the role marker
@@ -984,8 +1117,8 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
     // Comments from OTHER bots (a Reviewer scope note) are not evidence it ran. This
     // holds for both lanes because both prompts carry that sentence verbatim.
     state = 'never-ran';
-  } else if (last && !bot(last.login)) {
-    // A human answered the agent's question and nothing re-fired. This is the case
+  } else if (last && byPerson(last)) {
+    // A member answered the agent's question and nothing re-fired. This is the case
     // that costs the most silently: the information needed to proceed already exists.
     state = 'answered';
   } else if (last && hoursSince(last.createdAt, now) < staleHours) {
@@ -1013,6 +1146,7 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   const base = {
     issue, lane, redispatches, dispatched, unreached: Math.max(0, unreached),
     maxRedispatch, lastSweep, last, sawAgent: agentComments.length > 0, unmarked,
+    ...(authorsUnread ? { authorsUnread } : {}),
     ...(state === 'running' ? { liveRun } : {}),
   };
 
@@ -1021,7 +1155,7 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   // fail. And before the actionable-state gate, because a capped run can have SPOKEN —
   // a plan or progress comment early in the run — and would then read `in-flight` or
   // `awaiting-human` while nothing is running at all. Three things lift it:
-  //   · a HUMAN word after the capped run — someone narrowed the scope or asked for
+  //   · a MEMBER's word after the capped run — someone narrowed the scope or asked for
   //     another try, which is the escape hatch;
   //   · an AGENT word after it — a later run happened and spoke;
   //   · the trigger label RE-APPLIED after it (`labeledAt`) — a re-run is under way,
@@ -1032,7 +1166,7 @@ function classifyReading(issue, comments, hasPr, opts = {}) {
   const OWNED = ['decision-held', 'reserved', 'has-pr', 'human-held', 'running', 'triage-settled', 'parked'];
   if (lane.decomposes && Number.isFinite(exhaustedAt) && !OWNED.includes(state)
     && !(Number.isFinite(labeledAt) && labeledAt > exhaustedAt)
-    && !conversation.some((c) => Date.parse(c.createdAt) > exhaustedAt && (byAgent(c) || !bot(c.login)))) {
+    && !conversation.some((c) => Date.parse(c.createdAt) > exhaustedAt && (byAgent(c) || byPerson(c)))) {
     const route = exhaustedRoute({ project: projectOf(issue?.body), body: issue?.body });
     return { ...base, state: 'too-big', act: 'stop', stopLabel: route.label, why: route.why };
   }
@@ -1243,13 +1377,13 @@ export function attemptsCell(v) {
  */
 export function actionCell(v, breaker = { tripped: false }) {
   // A HOLD IS NOT A QUIET ROW (kanon#1904): the sweep would have acted, and a read it needed failed.
-  if (v.held) return `held (${HELD_READS[v.held] ?? v.held} unread)`;
+  if (v.held) return `held (${HELD_WHY[v.held] ?? `${v.held} unread`})`;
   if (!v.act) return '—';
   return breaker.tripped && v.act === 'stop' ? 'stop (withheld)' : v.act;
 }
 
-/** The read each `held` names, as the report and the warning say it (kanon#1904). */
-const HELD_READS = { runs: 'run list', events: 'label events' };
+/** What each `held` names, as the report says it (kanon#1904, kanon#1902). */
+const HELD_WHY = { runs: 'run list unread', events: 'label events unread', authors: 'comment authors unread', lead: 'no Lead row in the App register' };
 
 const REPORT_ORDER = ['never-ran', 'answered', 'ran-empty', 'undelivered', 'too-big', 'awaiting-human', 'human-held', 'decision-held', 'reserved', 'exhausted', 'running', 'in-flight', 'has-pr', 'triage-settled', 'parked'];
 
@@ -1319,8 +1453,11 @@ function report(verdicts, breaker, costLine) {
   for (const v of rows.filter((v) => v.held === 'events')) {
     warn(`#${v.issue.number} [${v.lane.key}] is held as \`${v.state}\`: its label events could not be read, so the sweep cannot tell a re-run under way from a run that hit its cap, and neither stops nor re-dispatches it this run (kanon#1904) — ${v.issue.title}`);
   }
+  for (const v of rows.filter((v) => v.authorsUnread)) {
+    warn(`#${v.issue.number} [${v.lane.key}] reads as \`${v.state}\` past ${v.authorsUnread} comment(s) whose author could not be read as a member or not, so the sweep neither stops nor re-dispatches it this run (kanon#1902) — ${v.issue.title}`);
+  }
   for (const v of rows.filter((v) => v.state === 'human-held')) {
-    warn(`#${v.issue.number} [${v.lane.key}] is held: a human replied to the sweep and the agent has not run since — ${v.issue.title}`);
+    warn(`#${v.issue.number} [${v.lane.key}] is held: a member replied to the sweep and the agent has not run since — ${v.issue.title}`);
   }
 }
 
@@ -1940,12 +2077,10 @@ function main() {
   const exhaustedPerLane = new Map(byLane.map(({ lane, issues }) =>
     [lane.key, lane.decomposes ? exhaustedAtByIssue(rowsPerLane.get(lane.key), issues.map((i) => i.number)) : new Map()]));
   const unreachedPerLane = new Map(byLane.map(({ lane, issues }) => {
-    // Every marker comment this lane left on each issue — the moments a row could be
+    // Every marker comment this lane left on each issue (`ownDispatchTimes`) — the moments a row could be
     // a sweep dispatch (RA-1579). Read from the same comments the attempt count is
     // derived from, so the two halves of the subtraction describe one set.
-    const markers = new Map(issues.map((i) => [i.number, commentsFor(i.number)
-      .filter((c) => isLaneComment(c.body, lane))
-      .map((c) => Date.parse(c.createdAt))]));
+    const markers = new Map(issues.map((i) => [i.number, ownDispatchTimes(commentsFor(i.number), lane)]));
     return [lane.key, unreachedByIssue(rowsPerLane.get(lane.key), issues.map((i) => i.number), { markers, triggeredBySweep })];
   }));
 

@@ -776,7 +776,7 @@ The rebase lane resolves a merge conflict on the Implementer's pull request, so 
 
 ## The dispatch sweep
 
-The Lead's dispatch sweep reconciles the two lanes that a label starts, implement and triage (`agent:implement`, `qa:needs-triage`). An event that never arrived starts nothing, so once a day it re-derives each open labelled issue's state from GitHub: it re-dispatches an issue whose run never happened, or whose question a person answered, up to two attempts; stops one whose latest run hit its turn or budget cap; and reports what waits on a person. On the same run it takes `gate-candidate` off each open issue the Stakeholder has decided, placed on a roadmap milestone or labelled `gate:declined` (`K-WORK-10`). It runs no model. Its caller:
+The Lead's dispatch sweep reconciles the two lanes that a label starts, implement and triage (`agent:implement`, `qa:needs-triage`). An event that never arrived starts nothing, so once a day it re-derives each open labelled issue's state from GitHub: it re-dispatches an issue whose run never happened, or whose question a member answered, up to two attempts; stops one whose latest run hit its turn or budget cap; and reports what waits on a person. On the same run it takes `gate-candidate` off each open issue the Stakeholder has decided, placed on a roadmap milestone or labelled `gate:declined` (`K-WORK-10`). It runs no model. Its caller:
 
 - **Keeps two triggers:** a daily `schedule` (the reference adopter's is `40 4 * * *`), which applies, and a dispatch with `apply`, which without `apply` is a dry run.
 - **Grants `contents: read` and `id-token: write`.** The OIDC token is for the lane's store job alone, which reads the cost rows through your store hook. The sweep's own job declares no `id-token`, and no job declares an environment: the store trusts your default branch's ref ([Who can reach the store](qa-store.md#who-can-reach-the-store)). GitHub refuses to start a called job that asks for more than its caller grants, so the grant is needed with or without a store hook; without one, nothing uses it.
@@ -787,6 +787,15 @@ The Lead's dispatch sweep reconciles the two lanes that a label starts, implemen
 - **A read that fails** charges every dispatch, and the summary's line says why.
 
 **A read of the runs under way, or of a capped issue's label events, that fails holds the issue** ([#1904](https://github.com/yedeya-labs/kanon/issues/1904), `K-PRIN-10`). Without the runs, an issue whose run is still going reads as one whose run never happened, so that run the sweep neither re-dispatches nor stops any issue, and warns. Without the label events, it can't tell a re-run someone started from a run that hit its cap, so it neither stops nor re-dispatches that issue, and warns. Each held issue's row says `held` and names the read.
+
+**Only members' comments and your own Apps' count** ([#1902](https://github.com/yedeya-labs/kanon/issues/1902), `K-AGENT-45`). Anyone can comment on a public repository, and a comment can start a paid run or hold an issue, so before the sweep reads an issue's conversation it drops every comment that neither a member nor an agent App in your register wrote:
+
+- **A member** is who the [membership gate](#only-members-start-a-lane) says: an `author_association` of `OWNER`, `MEMBER` or `COLLABORATOR`, or else triage access or more. The second is asked because GitHub shows a private organisation membership only to a token that may read it. It needs only the Metadata read every App has.
+- **Anyone else's comment does nothing.** It doesn't answer the Implementer, doesn't hold the issue, and doesn't hide a member's answer that came before it. The same goes for a bot outside the register, `github-actions` and `dependabot` included.
+- **A re-dispatch is counted only from the Lead's own comment**, its App's login and its role marker beside the sweep's, so a copy of the marker counts for nothing. A register with no Lead row can't say which comments those are, so nothing is re-dispatched: the sweep's run fails and names the missing row.
+- **An author it can't place holds the issue**, neither stopped nor re-dispatched, with a warning: a comment with no association, or a permission that couldn't be read.
+
+The Lead's reconcile lane, the project digest and `kanon status` read these conversations by the same test.
 
 It needs the Author App (the Lead's), with `Issues: write`, `Pull requests: read` and `Actions: read` on the installation. Until the App's secrets are set, the sweep skips with a warning instead of going red.
 

@@ -136,6 +136,7 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 
 - **2026-10-14.** The Owner decided that the issue backstop admits whoever opens an issue, on `issues: opened` alone, with no permission check, since it runs no model, reads no issue text and writes only a bucket and labels. [#768](https://github.com/yedeya-labs/kanon/issues/768), [#840](https://github.com/yedeya-labs/kanon/pull/840)
 - **2026-12-25.** After a push to the default branch, the rebase lane and the Overseer are judged by who merged each pull request the push carried, not by the pusher, and one refused merger, or a direct push, refuses the run. They started on `pull_request_target` before, which GitHub blocks by default on public repositories since 2026-12-04. The Owner chose `workflow_run` for both. [#1913](https://github.com/yedeya-labs/kanon/issues/1913)
+- **2026-12-25.** The Owner decided that the rule's Enforced by names the dispatch sweep beside the membership gate. The sweep re-starts runs with no event to check, and read any commenter's word as a person's answer or hold; it now acts only on a member's, counts only the Lead's own comments as its re-dispatches, and holds an issue whose commenter it can't place. The rule itself is unchanged. [#1902](https://github.com/yedeya-labs/kanon/issues/1902)
 
 ## `K-AGENT-46`
 
@@ -191,6 +192,10 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 
 - **2026-10-12.** The Owner decided that a pull request with no behaviour change proves itself with a characterization test: the red-test check concludes skipped, never failed, and the pull request states the mutations that turn its test red. [#666](https://github.com/yedeya-labs/kanon/issues/666)
 - **2026-10-20.** The red-test check reads which files are tests, and their runners, from the default branch's stack document instead of the pull request's, and fails a pull request that changes them instead of skipping it. It runs its verifier with Kanon's Node by absolute path, after the pull request's setup hook. The Owner decided that refusing is right, so a new tests tree or runner lands first in its own pull request, and that the rule states what the check guards against: a test that proves nothing, not a pull request built to defeat it. [#761](https://github.com/yedeya-labs/kanon/issues/761)
+
+## `K-MERGE-14`
+
+- **2026-12-19.** The rule states the one exception to its bound of a re-request per head commit, which the recovery already applied: when the head's only review attempt died of a cause outside the change (the model unreachable or failing part-way, or the run ending without a verdict), the recovery re-applies the label for one more attempt after a cool-down, and reports a second failed attempt rather than re-requesting it. It also states the dispatch sweep's re-ask as a second re-request path: a head with no verdict is re-asked once more whatever its earlier runs did, bounded by a marker. The Why says why one more attempt, why the recovery takes no more, and why the sweep re-asks. [#1898](https://github.com/yedeya-labs/kanon/issues/1898)
 
 ## `K-MERGE-15`
 

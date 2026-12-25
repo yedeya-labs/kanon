@@ -21,7 +21,7 @@ const AGENT_LOGIN = agentLogin();
 const [implement, triage] = LANES;
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const agent = { login: AGENT_LOGIN, createdAt: '2026-12-18T00:00:00Z', body: asAgent(AGENT_LOGIN, 'Plan: … SCOPE-FIRST BAIL') };
-const human = { login: 'maintainer', createdAt: '2026-12-19T00:00:00Z', body: "I'll take this one." };
+const human = { login: 'maintainer', association: 'MEMBER', createdAt: '2026-12-19T00:00:00Z', body: "I'll take this one." };
 const issue = (labels: string[]) => ({ number: 7, title: 't', labels: labels.map((name) => ({ name })) });
 
 describe('the dispatch sweep holds an issue a person reserved with `qa:human-action`', () => {
@@ -44,7 +44,7 @@ describe('the dispatch sweep holds an issue a person reserved with `qa:human-act
   });
 
   it('it is never stopped, even with its attempts spent and a capped run on record', () => {
-    const sweep = (at: string) => ({ login: 'example-lead', createdAt: at, body: '<!-- qa:dispatch-sweep -->' });
+    const sweep = (at: string) => ({ login: 'example-lead', createdAt: at, body: asAgent('example-lead', '<!-- qa:dispatch-sweep -->') });
     const comments = [sweep('2026-12-01T00:00:00Z'), sweep('2026-12-05T00:00:00Z')];
     const spent = classify(issue(['agent:implement', HUMAN_ACTION]), comments, false, { now: NOW, lane: implement });
     expect(spent.state).toBe('reserved');

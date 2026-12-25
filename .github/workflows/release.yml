@@ -537,10 +537,10 @@ jobs:
               `Don't merge it. Close it and delete its branch, \`${pr.head.ref}\`, and the next push to \`${pr.base.ref}\` opens a fresh one; or re-run the Release workflow on \`${pr.base.ref}\` and check that this comment doesn't come back.`;
             console.log(`::error title=Release PR is stale::Release PR #${pr.number} would revert changes on ${pr.base.ref}: ${problems.length} line(s) beyond version strings.`);
             console.error(body);
-            // Once per stale head. A verdict on this head that a later pass marked passed doesn't
-            // count: the head is stale again, so the PR gets the refusal again.
-            const comments = pages(`repos/${repo}/issues/${pr.number}/comments?per_page=100`);
-            if (!comments.some((c) => (c.body ?? '').includes(marker))) {
+            // Once per stale head, by the guard's own comments only: anyone can copy the marker
+            // (#1872). A verdict on this head that a later pass marked passed doesn't count: the
+            // head is stale again, so the PR gets the refusal again.
+            if (!verdicts(pr).some((v) => v.judged === pr.head.sha && !v.passed)) {
               const file = `${mkdtempSync(`${tmpdir()}/release-pr-guard-`)}/body.md`;
               writeFileSync(file, body);
               gh(['api', '-X', 'POST', `repos/${repo}/issues/${pr.number}/comments`, '-F', `body=@${file}`]);

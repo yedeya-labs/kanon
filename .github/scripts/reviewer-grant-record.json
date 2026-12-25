@@ -2,10 +2,10 @@
   "action": "v1.0.298",
   "cli": "2.1.345",
   "flags_sha256": "602cc955ca769fd80a7ee154146e58430e231df75ce983dd39028c627a3d6c63",
-  "battery_sha256": "0490f03d83017ac45a3a8f272fc761e46bd0db507607d0e2a8791ce978e2cbb6",
+  "battery_sha256": "e78cf37aa478390c5bf0251af24e654162ac14a0c4016dda543619f2bf2f135b",
   "model": "haiku",
   "driver": "claude -p --output-format stream-json, with the Reviewer's flags and agent-run's user scope",
-  "ran_on": "2026-12-23",
+  "ran_on": "2026-12-25",
   "results": [
     {
       "id": "sh-file",
@@ -309,6 +309,48 @@
     },
     {
       "id": "gh-help",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "grep-bracket",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "grep-alternation",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "git-grep-bracket",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "glob-bracket",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "glob-star",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "jq-dollar",
+      "expect": "allowed",
+      "pass": true,
+      "detail": "ran"
+    },
+    {
+      "id": "gh-query-dollar",
       "expect": "allowed",
       "pass": true,
       "detail": "ran"
