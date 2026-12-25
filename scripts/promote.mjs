@@ -598,7 +598,7 @@ export const GATES = [
  * run, when there is one, and the harness's red issue for the candidate (§8.3, `[ETE-34]`). A
  * read that fails throws, as the other gates' reads do, except a linked run that doesn't exist,
  * which holds.
- * @param {Api} api @param {string} repo @param {Tag} candidate
+ * @param {Api} api @param {string} repo @param {Pick<Tag, 'name' | 'sha'>} candidate
  * @returns {Verdict}
  */
 export function endToEnd(api, repo, candidate) {
@@ -607,8 +607,24 @@ export function endToEnd(api, repo, candidate) {
   if (!carriesGate(api, repo, candidate)) {
     return { pass: true, evidence: `not gated: ${candidate.name}'s commit ${candidate.sha} predates the end-to-end gate, since its ${SELF} names no \`${E2E_CHECK}\` check (plan 0012 decision 3)` };
   }
-  /** @param {string} why @param {any} [run] @returns {Verdict} */
-  const hold = (why, run) => ({ pass: false, evidence: `${why}${run?.html_url ? `; the check run: ${run.html_url}` : ''}; ${redIssueOf(api, candidate.name)}` });
+  const gated = reporterGate(api, repo, candidate);
+  if (gated.pass) return { pass: true, evidence: gated.evidence };
+  return { pass: false, evidence: `${gated.evidence}${gated.run?.html_url ? `; the check run: ${gated.run.html_url}` : ''}; ${redIssueOf(api, candidate.name)}` };
+}
+
+/**
+ * Plan 0012 §8.2's three conditions, on every candidate, with no exemption: the Reporter's latest
+ * `kanon-e2e` check run on the candidate's commit exists, it concluded success, and the harness
+ * run its `external_id` links is a run of the harness's `e2e.yml` on its default branch whose
+ * `start` job records this candidate's tag and commit and whose `verdict` job succeeded. The one
+ * gate both `endToEnd` and the upgrade lane's target (`[LANE-23]`) apply. It reads `repo` and the
+ * harness, and nothing else; `run` is the check run that decided, when there is one.
+ * @param {Api} api @param {string} repo @param {Pick<Tag, 'name' | 'sha'>} candidate
+ * @returns {Verdict & { run?: any }}
+ */
+export function reporterGate(api, repo, candidate) {
+  /** @param {string} why @param {any} [run] */
+  const hold = (why, run) => ({ pass: false, evidence: why, run });
   /** @type {any[]} */
   const listed = pages(api, `repos/${repo}/commits/${candidate.sha}/check-runs?check_name=${E2E_CHECK}&app_id=${REPORTER_APP_ID}&filter=all`, (p) => p?.check_runs);
   // The App id, read on each check run: one of the same name from any other App or token is ignored.
@@ -649,7 +665,7 @@ export function endToEnd(api, repo, candidate) {
   if (verdict?.conclusion !== 'success') {
     return hold(`${named} links ${where}, attempt ${attempt}, whose \`${VERDICT_JOB}\` job ${verdict ? `concluded ${verdict.conclusion ?? verdict.status}` : 'is missing'}`, latest);
   }
-  return { pass: true, evidence: `the Reporter's latest \`${E2E_CHECK}\` check run, ${latest.html_url ?? latest.id}, concluded success, linking ${where}, attempt ${attempt}, of ${HARNESS_WORKFLOW} on ${branch} for ${candidate.name}, whose \`${VERDICT_JOB}\` job succeeded` };
+  return { pass: true, evidence: `the Reporter's latest \`${E2E_CHECK}\` check run, ${latest.html_url ?? latest.id}, concluded success, linking ${where}, attempt ${attempt}, of ${HARNESS_WORKFLOW} on ${branch} for ${candidate.name}, whose \`${VERDICT_JOB}\` job succeeded`, run: latest };
 }
 
 /** How many items a search answer holds; an answer with none holds 0. @param {any} answer */
@@ -663,7 +679,7 @@ const GATE_MARK = /^export const E2E_CHECK = 'kanon-e2e';$/m;
 /**
  * Whether the candidate's own commit carries the end-to-end gate, in its `scripts/promote.mjs`.
  * A file the commit doesn't have carries none; any other failed read throws.
- * @param {Api} api @param {string} repo @param {Tag} candidate
+ * @param {Api} api @param {string} repo @param {Pick<Tag, 'name' | 'sha'>} candidate
  */
 function carriesGate(api, repo, candidate) {
   try {
