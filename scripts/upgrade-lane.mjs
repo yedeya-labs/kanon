@@ -13,8 +13,10 @@
 //  3. THE TARGET: `resolveUpgradeTarget` (`scripts/lib/upgrade-target.mjs`). No target ends it,
 //     and the summary gives the resolver's `why`.
 //  4. THE ISSUE. The lane's own upgrade issue is one the Author App opened that carries the
-//     marker `<!-- kanon:upgrade target=<tag> -->`; nothing else is, whatever its title. A marker
-//     copied into an issue anyone else opened counts toward nothing (the Owner's change 1).
+//     marker `<!-- kanon:upgrade target=<tag> -->` right after the Lead's header, where the lane
+//     writes it; nothing else is, whatever its title. A marker copied into an issue anyone else
+//     opened, or quoted in one the App opened for another role, counts toward nothing (the Owner's
+//     change 1).
 //     - none open: it files one, on the pipeline's milestone (`plan()`), labelled
 //       `agent:implement` — unless its own issue for this same target was closed as not planned,
 //       which is a person skipping that release: then it files nothing until a newer target (the
@@ -52,7 +54,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 import { LABEL as CHOICE_LABEL, readKanonUpgradesFrom } from './lib/kanon-upgrades.mjs';
 import { beforeApply } from './lib/labels.mjs';
 import { openMilestoneNumber } from './lib/milestones.mjs';
-import { signed, slugOf } from './lib/role-marker.mjs';
+import { roleMarker, signed, slugOf } from './lib/role-marker.mjs';
 import { KANON_REPO, releaseRank, resolveUpgradeTarget } from './lib/upgrade-target.mjs';
 
 /** The upgrade issue's title, before its target. */
@@ -72,14 +74,26 @@ export const marker = (target) => `${MARKER_PREFIX}${target} -->`;
 /** @param {string} target */
 export const notedMarker = (target) => `${NOTED_PREFIX}${target} -->`;
 
-const MARKED = /<!-- kanon:upgrade target=([^\s>]+) -->/;
+const MARKED = /^<!-- kanon:upgrade target=([^\s>]+) -->$/;
 
 /**
- * The target an issue's marker names, or null.
+ * The first line of a post the lane wrote, after its signature: `signed()` opens each with the
+ * Lead's header line and a blank line, and the lane puts its marker next. Null when the body has
+ * another shape. The Author App posts for other roles too, and some of them quote what they read,
+ * so a marker anywhere else in a body is a quotation, never the lane's (the Owner's change 1).
+ * @param {string | null | undefined} body
+ */
+function firstLine(body) {
+  const [header = '', blank, first = ''] = String(body ?? '').split(/\r?\n/, 3);
+  return header.endsWith(roleMarker('Lead')) && blank === '' ? first : null;
+}
+
+/**
+ * The target the marker of an issue the lane wrote names, or null.
  * @param {string | null | undefined} body
  */
 export function markedTarget(body) {
-  return MARKED.exec(String(body ?? ''))?.[1] ?? null;
+  return MARKED.exec(firstLine(body) ?? '')?.[1] ?? null;
 }
 
 /** A login as `gh` gives it, for a comparison. @param {unknown} login */
@@ -105,7 +119,7 @@ const ISSUE_JQ = '.[] | select(.pull_request == null) | select((.body // "") | c
 const jsonLines = (out) => String(out ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 /**
- * The lane's own issues among `rows`: carrying the marker, and opened by the Author App.
+ * The lane's own issues among `rows`: opened by the Author App, in the shape the lane writes.
  * @param {IssueRow[]} rows @param {string} lead
  */
 export function ownIssues(rows, lead) {
@@ -185,7 +199,7 @@ export function upgradeLane({ repo, lead, apply, readRun, api, gh, pins, say }) 
     const prs = closingPrs(gh, repo, issue.number);
     if (prs.length) {
       const comments = jsonLines(gh(['api', '--paginate', `repos/${repo}/issues/${issue.number}/comments?per_page=100`, '--jq', '.[] | {body, author: {login: .user.login}}']));
-      const noted = comments.some((c) => bare(c.author?.login) === bare(lead) && String(c.body ?? '').includes(notedMarker(target)));
+      const noted = comments.some((c) => bare(c.author?.login) === bare(lead) && firstLine(c.body) === notedMarker(target));
       const by = prs.map((n) => `#${n}`).join(', ');
       if (noted) {
         say(`Left alone: #${issue.number}, the upgrade to \`${at}\`, is closed by ${by}, and already names \`${target}\`.`);

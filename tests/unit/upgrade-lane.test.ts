@@ -130,8 +130,16 @@ describe('the markers', () => {
   it('names the target in the issue marker and in the noted marker, and reads them back', () => {
     expect(marker('v1.3.0')).toBe(`${MARKER_PREFIX}v1.3.0 -->`);
     expect(notedMarker('v1.3.0')).toBe(`${NOTED_PREFIX}v1.3.0 -->`);
-    expect(markedTarget(`x\n${marker('candidate-v1.3.0')}\ny`)).toBe('candidate-v1.3.0');
-    expect(markedTarget(notedMarker('v1.3.0'))).toBeNull();
+    const header = '**Lead** <!-- kanon:role=lead -->';
+    expect(markedTarget(`${header}\n\n${marker('candidate-v1.3.0')}\ny`)).toBe('candidate-v1.3.0');
+    // GitHub's editor saves CRLF, and a register may name a persona.
+    expect(markedTarget(`**Ada (Lead)** <!-- kanon:role=lead -->\r\n\r\n${marker('v1.3.0')}\r\ny`)).toBe('v1.3.0');
+    expect(markedTarget(`${header}\n\n${notedMarker('v1.3.0')}`)).toBeNull();
+    // Anywhere but right after the Lead's header, it is a quotation.
+    expect(markedTarget(marker('v1.3.0'))).toBeNull();
+    expect(markedTarget(`${header}\n\nQuoted: ${marker('v1.3.0')}`)).toBeNull();
+    expect(markedTarget(`${header}\n\nA finding.\n${marker('v1.3.0')}`)).toBeNull();
+    expect(markedTarget(`**Explorer** <!-- kanon:role=explorer -->\n\n${marker('v1.3.0')}`)).toBeNull();
     expect(markedTarget('no marker')).toBeNull();
   });
 });
@@ -315,6 +323,34 @@ describe('[LANE-26] at most one open upgrade issue, retargeted on a newer target
     expect(r.error?.message).toMatch(/#5/);
     expect(r.error?.message).toMatch(/#8/);
     expect(r.writes).toEqual([]);
+  });
+
+  // The Owner's change 1, for the App's own posts: it is the App of four roles, and three of them
+  // write what a model read (`docs/qa/agent-identities.md`).
+  it.each([
+    ['an Explorer issue that opens with it', `**Explorer** <!-- kanon:role=explorer -->\n\n${marker('v1.3.0')}\nquoted`],
+    ['a Lead issue that quotes it further down', `**Lead** <!-- kanon:role=lead -->\n\nA brief item.\n\n${marker('v1.3.0')}`],
+  ])('[LANE-26] a marker quoted in the Author App\'s own issue counts toward nothing: %s', (_, body) => {
+    const quoting: Issue = { number: 4, title: 'A finding', body, author: BOT };
+    // Open: neither the upgrade issue, nor a second one beside it.
+    const alone = run({ record: RECORD('stable'), latest: 'v1.3.0', issues: [quoting] });
+    expect(alone.error).toBeNull();
+    expect(alone.writes.map((w) => w.slice(0, 2))).toEqual([['issue', 'create']]);
+    const beside = run({ record: RECORD('stable'), latest: 'v1.3.0', issues: [quoting, own(5, 'v1.2.1')] });
+    expect(beside.error).toBeNull();
+    expect(beside.writes.map((w) => w.slice(0, 3))).toEqual([['issue', 'edit', '5'], ['issue', 'comment', '5']]);
+    // Closed as not planned: it skips no release.
+    const closed = run({ record: RECORD('stable'), latest: 'v1.3.0', issues: [{ ...quoting, state: 'closed', state_reason: 'not_planned' }] });
+    expect(closed.writes.map((w) => w.slice(0, 2))).toEqual([['issue', 'create']]);
+  });
+
+  it('[LANE-26] a noted marker quoted in another comment of the Author App\'s silences nothing', () => {
+    const issue = own(5, 'v1.2.1', { closingPrs: [{ number: 12, state: 'OPEN' }] });
+    for (const body of [`**Implementer** <!-- kanon:role=implementer -->\n\n${notedMarker('v1.3.0')}`, `**Lead** <!-- kanon:role=lead -->\n\nIt said ${notedMarker('v1.3.0')}`]) {
+      const r = run({ record: RECORD('stable'), latest: 'v1.3.0', issues: [{ ...issue, comments: [{ body, author: BOT }] }] });
+      expect(r.error).toBeNull();
+      expect(r.writes.map((w) => w.slice(0, 3))).toEqual([['issue', 'comment', '5']]);
+    }
   });
 
   // The Owner's change 1: anyone can copy a marker on a public repository.
