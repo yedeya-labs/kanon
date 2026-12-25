@@ -99,7 +99,7 @@ import { CONFLICT_SHORT, ConflictFieldsUnread, conflictState } from './conflict-
 // THE SWEEP'S OWN CLASSIFIER (kanon#179), so the digest and the sweep read one state per
 // issue. Node built-ins only, like everything else this job runs; it reads the App
 // register for the Implementer's and the Lead's logins when it lists them (kanon#1321).
-import { MARKER as SWEEP_MARKER, classify as classifyLane, listedBotLogins, listedRegister, norm } from './dispatch-sweep.mjs';
+import { MARKER as SWEEP_MARKER, classify as classifyLane, isPersons, listedBotLogins, listedRegister, norm, resolveMembers } from './dispatch-sweep.mjs';
 import { carriedOut as reconcilerCarriedOut, declaresMembership, itemSatisfied, openGatingWork, parseProposed } from './project-closure.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { asRole, markedRole } from './lib/role-marker.mjs';
@@ -260,11 +260,11 @@ export function stopReason(body, max = 80) {
  * the reported wait comes from the Implementer's last comment rather than `updatedAt`,
  * which a label change or a bot comment bumps.
  *
- * @param {{comments?: {login?: string|null, body?: string|null, createdAt?: string}[],
+ * @param {{comments?: {login?: string|null, association?: string|null, member?: boolean|null, body?: string|null, createdAt?: string}[],
  *          labels?: string[], hasPr?: boolean, prConflicting?: boolean, ageDays?: number,
  *          now?: Date}} input
  * @returns {{disposition: 'conflicting'|'building'|'authorised'|'bail'|'stall'|'dispatched'|'human-held'|'needs-info'|'decision-held'|null,
- *            waitedDays: number, reason?: string, unmarked?: number}}
+ *            waitedDays: number, reason?: string, unmarked?: number, authorsUnread?: number}}
  */
 export function classifyDispatch({ comments = [], labels = [], hasPr = false, prConflicting = false, ageDays = 0, now = new Date() }) {
   // BEFORE `building`, because it is the same PR and the opposite report (RA-1722). A
@@ -277,7 +277,7 @@ export function classifyDispatch({ comments = [], labels = [], hasPr = false, pr
   if (hasPr && prConflicting) return { disposition: 'conflicting', waitedDays: ageDays };
   if (hasPr) return { disposition: 'building', waitedDays: ageDays };
 
-  const conversation = comments.map((c) => ({ login: norm(c.login), body: c.body ?? '', createdAt: c.createdAt }));
+  const conversation = comments.map((c) => ({ ...c, login: c.login ?? '', body: c.body ?? '' }));
   const v = classifyLane({ labels: labels.map((name) => ({ name })) }, conversation, false,
     { now: now.getTime(), isBot, agent: listedLogin('Implementer'), sweep: listedLogin('Lead') });
   const lastAgent = conversation.filter(byImplementer).at(-1);
@@ -289,7 +289,8 @@ export function classifyDispatch({ comments = [], labels = [], hasPr = false, pr
   // The Implementer App's comments the sweep's classifier read as silence for want of a role
   // marker (kanon#380). The disposition and the wait stand as the marker rule reads them; the
   // line names the comments, so a stop left unmarked does not pass as a stalled dispatch.
-  return v.unmarked ? { ...r, unmarked: v.unmarked } : r;
+  // So are the comments whose author couldn't be read as a member or not (kanon#1902).
+  return { ...r, ...(v.unmarked ? { unmarked: v.unmarked } : {}), ...(v.authorsUnread ? { authorsUnread: v.authorsUnread } : {}) };
 }
 
 /** `classifyDispatch`'s disposition for the sweep's verdict `v`. */
@@ -316,7 +317,7 @@ function dispositionOf(v, { conversation, lastAgent, waitedDays, ageDays, quiet 
       // spoke before the first run was not replying to it.
       const agentIdx = conversation.flatMap((c, i) => (byImplementer(c) ? [i] : []));
       const answered = agentIdx.length > 1 && conversation.slice(agentIdx.at(-2) + 1, agentIdx.at(-1))
-        .some((c) => !isBot(c.login) && !c.body.includes(SWEEP_MARKER));
+        .some((c) => isPersons(c, isBot) && !c.body.includes(SWEEP_MARKER));
       if (answered) return { disposition: 'authorised', waitedDays };
       return { disposition: 'bail', waitedDays, reason: stopReason(lastAgent?.body) };
     }
@@ -557,21 +558,22 @@ export async function holdReasonOf(api, repo, issue, commentCount, max = 160, le
  * @param {number} issue
  * @param {number} commentCount  the issue's own `comments` field, which `/search/issues`
  *   items carry — so finding the last page costs no extra request
- * @returns {Promise<{login: string|null, body: string|null, createdAt: string}[]>}
+ * @returns {Promise<{login: string|null, association: string|null, member?: boolean|null, body: string|null, createdAt: string}[]>}
+ *   each author placed as a member or not, as the sweep places them (kanon#1902)
  */
 export async function dispatchCommentsOf(api, repo, issue, commentCount) {
   const pages = Math.max(1, Math.ceil((commentCount ?? 0) / PER_PAGE));
   let run = [];
   for (let page = pages; page >= 1; page--) {
     const batch = (await api(`/repos/${repo}/issues/${issue}/comments?per_page=${PER_PAGE}&page=${page}`))
-      .map((c) => ({ login: c.user?.login ?? null, body: c.body, createdAt: c.created_at }));
+      .map((c) => ({ login: c.user?.login ?? null, association: c.author_association ?? null, body: c.body, createdAt: c.created_at }));
     run = [...batch, ...run];
     // The page holding the Implementer's last word: everything `classifyDispatch` reads
     // follows it. Attempt counting (only `exhausted`) may see fewer sweep comments on an
     // issue past 100 comments, which is a report detail rather than a classification.
     if (batch.some(byImplementer)) break;
   }
-  return run;
+  return resolveMembers(run, { repo, get: (path) => api(`/${path}`), bot: isBot });
 }
 
 /**
@@ -659,7 +661,7 @@ const issueLink = (url, number) => (/^https:\/\/\S+$/.test(url ?? '') && !/[()]/
  * its title through `literal`.
  *
  * @param {{number: number, title: string, url: string, ageDays: number,
- *          disposition: string|null, unmarked?: number, waitedDays?: number, reason?: string}} m
+ *          disposition: string|null, unmarked?: number, authorsUnread?: number, waitedDays?: number, reason?: string}} m
  * @returns {string|null} null when the issue needs nothing said about it
  */
 export function renderMember(m) {
@@ -668,8 +670,13 @@ export function renderMember(m) {
   const line = memberLine(m, t, link);
   // NAMED WHATEVER THE DISPOSITION (kanon#380): an unmarked Implementer comment is read as
   // silence, so the line above may call a stop a stall, or say nothing at all.
-  if (!m.unmarked) return line;
-  const named = `${m.unmarked} Implementer comment(s) carry no role marker, so they are read as silence (plan 0005 §3.3)`;
+  const named = [
+    m.unmarked ? `${m.unmarked} Implementer comment(s) carry no role marker, so they are read as silence (plan 0005 §3.3)` : '',
+    // Named for the same reason (kanon#1902): the line reads them as a member's, and the sweep
+    // holds the issue until it can tell.
+    m.authorsUnread ? `whether a member wrote ${m.authorsUnread} comment(s) could not be read, so the dispatch sweep holds it` : '',
+  ].filter(Boolean).join('; ');
+  if (!named) return line;
   return line ? `${line}; ${named}` : `- ${link} ${t} — ${named}`;
 }
 
@@ -955,7 +962,7 @@ if (isCliEntry(import.meta.url)) {
   };
   const api = async (path) => {
     const res = await fetch(`https://api.github.com${path}`, { headers: HEADERS });
-    if (!res.ok) throw new Error(`GitHub GET ${path} → ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw Object.assign(new Error(`GitHub GET ${path} → ${res.status}: ${await res.text()}`), { status: res.status });
     return res.json();
   };
   // Read once, and only when a dispatched member needs it (kanon#1342).

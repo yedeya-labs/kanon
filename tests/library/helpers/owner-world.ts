@@ -16,7 +16,7 @@ export type OwnerIssue = {
   title: string;
   labels: string[];
   /** oldest first, as `{ author: { login }, body, createdAt }` */
-  comments?: Array<{ login: string; body: string; createdAt: string }>;
+  comments?: Array<{ login: string; body: string; createdAt: string; association?: string | null }>;
 };
 
 /** A head of its own for each pull request, so no two share one. */
@@ -112,7 +112,7 @@ export function ownerWorld({
       if (op === 'Comments') {
         const i = issues.find((x) => x.number === Number(variables.number));
         if (!i) throw new Error(`unrouted: GraphQL Comments #${variables.number}`);
-        return { repository: { issue: { comments: connection((i.comments ?? []).map((c) => ({ author: { login: c.login }, body: c.body, createdAt: c.createdAt }))) } } };
+        return { repository: { issue: { comments: connection((i.comments ?? []).map((c) => ({ author: { login: c.login }, ...(c.association === null ? {} : { authorAssociation: c.association ?? 'MEMBER' }), body: c.body, createdAt: c.createdAt }))) } } };
       }
       if (op === 'PullRequestGate' || op === 'PullRequestGateNoChecks') {
         const i = prs.findIndex((w) => w.number === Number(variables.number));

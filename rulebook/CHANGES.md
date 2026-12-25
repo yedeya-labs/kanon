@@ -135,6 +135,7 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 ## `K-AGENT-45`
 
 - **2026-10-14.** The Owner decided that the issue backstop admits whoever opens an issue, on `issues: opened` alone, with no permission check, since it runs no model, reads no issue text and writes only a bucket and labels. [#768](https://github.com/yedeya-labs/kanon/issues/768), [#840](https://github.com/yedeya-labs/kanon/pull/840)
+- **2026-12-25.** The Owner decided that the rule's Enforced by names the dispatch sweep beside the membership gate. The sweep re-starts runs with no event to check, and read any commenter's word as a person's answer or hold; it now acts only on a member's, counts only the Lead's own comments as its re-dispatches, and holds an issue whose commenter it can't place. The rule itself is unchanged. [#1902](https://github.com/yedeya-labs/kanon/issues/1902)
 
 ## `K-AGENT-46`
 

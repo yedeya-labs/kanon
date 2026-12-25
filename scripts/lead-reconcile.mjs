@@ -47,7 +47,7 @@ import { CONFLICT_JSON, CONFLICT_WHY, ConflictFieldsUnread, blocksChurn, conflic
 // bail decides; a bail never clears a bail; `updatedAt` is not the wait); those are
 // for a human reading the thread. Writing a second detector here that DID read prose
 // would be free to disagree with the one that decides re-dispatches.
-import { HUMAN_ACTION, STALE_HOURS, botLogins, classify as classifyLane, commentRows } from './dispatch-sweep.mjs';
+import { HUMAN_ACTION, STALE_HOURS, botLogins, classify as classifyLane, commentRows, isBot as isKanonBot, resolveMembers } from './dispatch-sweep.mjs';
 // `qa:needs-split` (RA-1781): an item whose implementer run hit its cap, awaiting the Lead's
 // split PR. Never dispatched; does not park the project — see `split-lineage.mjs`.
 import { SPLIT_LABEL, SPLIT_WORKFLOW, splitBranches } from './split-lineage.mjs';
@@ -68,7 +68,7 @@ import { defaultBranchReader } from './lib/declarations.mjs';
 // REST `GET`, its pages, or a GraphQL query, and nothing else. The tick passes `ghReader()`,
 // the App's token through `gh api`; the status core passes whatever reader its caller holds
 // and reads the same world, so a status answer can't disagree with what this tick does.
-import { allNodes, ghReader, ownerAndName, requireComplete } from './status/reader.mjs';
+import { ReadError, allNodes, ghReader, ownerAndName, requireComplete } from './status/reader.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { trustedSearch } from './lib/search.mjs';
 import { laneCallerFile } from './lib/lane-caller.mjs';
@@ -363,7 +363,7 @@ const Q_ISSUE = `query Issue($owner: String!, $name: String!, $number: Int!) {
 const Q_COMMENTS = `query Comments($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
-      comments(first: 100, after: $after) { nodes { author { login } body createdAt } pageInfo { hasNextPage endCursor } totalCount }
+      comments(first: 100, after: $after) { nodes { author { login } authorAssociation body createdAt } pageInfo { hasNextPage endCursor } totalCount }
     }
   }
 }`;
@@ -3128,12 +3128,16 @@ export function qaIssueOf(all, project) {
  * the cap — the cap's whole justification is quota, so erring toward holding is the
  * safe direction.
  *
+ * SO DOES AN AUTHOR IT CAN'T PLACE (kanon#1902): `classify` counts only members' comments, so a
+ * comment that names no association, or whose author's permission can't be read, leaves whether a
+ * person answered unknown.
+ *
  * @param {number} number
- * @param {{ labels?: string[], comments?: (n: number) => MaybePromise<Array<{ login: string, createdAt?: string, body: string }>>,
+ * @param {{ labels?: string[], isBot?: (login: string) => boolean, comments?: (n: number) => MaybePromise<Array<{ login: string, createdAt?: string, body: string }>>,
  *   classify?: typeof classifyLane, reader?: import('./status/reader.mjs').Reader, repo?: string, warn?: (msg: string) => void }} [o]
  *   the comments, or what they're read through: by default the tick's own
  */
-export async function laneStateOf(number, { labels = [], comments, classify = classifyLane, ...io } = {}) {
+export async function laneStateOf(number, { labels = [], comments, classify = classifyLane, isBot = isKanonBot, ...io } = {}) {
   const reads = { ...tickReads(), ...io };
   const read = comments ?? (async (/** @type {number} */ n) => commentRows(await issueComments(n, reads)));
   try {
@@ -3141,7 +3145,13 @@ export async function laneStateOf(number, { labels = [], comments, classify = cl
     // `terminalVerdict`, and since kanon#170 the implement lane declares one
     // (`qa:needs-info`, which `isParkedOnHuman` also reads first) — so `[]` would now
     // misreport a human-parked issue's lane state.
-    const v = classify({ number, labels }, await read(number), false);
+    const rows = await resolveMembers(await read(number), { repo: reads.repo, get: (path) => reads.reader.get(path), bot: isBot });
+    const v = classify({ number, labels }, rows, false);
+    if (v.authorsUnread) {
+      const unread = new ReadError(`the authors of #${number}'s comments`, `whether a member wrote ${v.authorsUnread} of them is unknown`);
+      reads.reader.failed?.(unread);
+      throw unread;
+    }
     // `lastAt` is the conversation's last word — what the RA-2112 gate ages.
     return { state: v.state, lastAt: v.last?.createdAt ?? null };
   } catch (err) {
@@ -3232,7 +3242,7 @@ const PARKED_LANE_STATES = new Set(['awaiting-human', 'human-held', 'decision-he
  * @param {{ labels: string[], state: string }} issue  label names, and `OPEN` or `CLOSED`
  * @param {{ prs?: (n: number) => MaybePromise<{ prs: object[], ok: boolean }>,
  *   lane?: (n: number, o: { labels: string[] }) => MaybePromise<{ state: string|null, lastAt: string|null }>,
- *   reader?: import('./status/reader.mjs').Reader, repo?: string, warn?: (msg: string) => void, classify?: typeof classifyLane }} [io]
+ *   reader?: import('./status/reader.mjs').Reader, repo?: string, warn?: (msg: string) => void, classify?: typeof classifyLane, isBot?: (login: string) => boolean }} [io]
  *   the two reads, or what they read through: by default the tick's own
  */
 export async function parkedRead(number, { labels, state }, { prs, lane, ...io } = {}) {
@@ -3280,6 +3290,7 @@ function readWorld(project) {
  * @property {() => Promise<import('./lib/deploy-declaration.mjs').ReferenceDeploy>} [declared] the
  *   reference deploy, for the deploy phase; default: the adoption record on the default branch
  * @property {typeof classifyLane} [classify] the lane classifier, with its logins
+ * @property {(login: string) => boolean} [isBot] the App logins, for `classify`'s reading of authors
  * @property {string | null} [explorer] the Explorer App's login
  * @property {string | null} [lead] the Lead App's login, whose retro alone marks a close
  */
@@ -3361,7 +3372,7 @@ export async function readProjectWorld(project, io) {
       // on the exhausted-budget path, and a counter that fetched would make that
       // re-derivation cost a request per call. `parkedRead` is the read, shared with the
       // backlog feeder (kanon#609), which counts the same slots.
-      const { prRead, parkedOnHuman } = await parkedRead(i.number, { labels, state: i.state }, { ...reads, classify });
+      const { prRead, parkedOnHuman } = await parkedRead(i.number, { labels, state: i.state }, { ...reads, classify, ...(io.isBot ? { isBot: io.isBot } : {}) });
       const prs = prRead.prs;
       return {
         ...i,

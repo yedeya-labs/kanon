@@ -257,7 +257,7 @@ describe('classifyDispatch — the classification the digest must not get wrong'
 
   it('a human parked with `qa:needs-info` reads as awaiting an answer; a reply to the sweep as held', () => {
     expect(d({ comments: [c(BAIL), h('built by hand')], labels: ['agent:implement', 'qa:needs-info'], ageDays: 2 }).disposition).toBe('needs-info');
-    const sweep = { login: 'example-lead[bot]', body: '<!-- qa:dispatch-sweep -->\nRe-dispatching.', createdAt: '2026-09-01T00:00:00Z' };
+    const sweep = { login: 'example-lead[bot]', body: signed('<!-- qa:dispatch-sweep -->\nRe-dispatching.', 'Lead'), createdAt: '2026-09-01T00:00:00Z' };
     expect(d({ comments: [c(BAIL, '2026-08-30T00:00:00Z'), sweep, h('stop, this needs design', '2026-09-01T06:00:00Z')], ageDays: 2 }).disposition).toBe('human-held');
   });
 
@@ -271,7 +271,7 @@ describe('classifyDispatch — the classification the digest must not get wrong'
   });
 
   it('out of re-dispatches: an answered stop stays authorised, silence stays a stall', () => {
-    const sweep = (at: string) => ({ login: 'example-lead[bot]', body: '<!-- qa:dispatch-sweep -->', createdAt: at });
+    const sweep = (at: string) => ({ login: 'example-lead[bot]', body: signed('<!-- qa:dispatch-sweep -->', 'Lead'), createdAt: at });
     const spent = [sweep('2026-08-27T00:00:00Z'), sweep('2026-08-29T00:00:00Z')];
     expect(d({ comments: [c(BAIL, '2026-08-25T00:00:00Z'), h('go', '2026-08-26T00:00:00Z'), ...spent], ageDays: 4 }).disposition).toBe('authorised');
     expect(d({ comments: spent, ageDays: 4 }).disposition).toBe('stall');
@@ -1023,7 +1023,7 @@ describe('classifyDispatch is fed the NEWEST comments, not the oldest hundred (R
    */
   // The REST payload: `user.login` WITH the `[bot]` suffix, which `norm` strips.
   const bail = { user: { login: IMPL }, body: signed('SCOPE-FIRST BAIL — awaiting your decision', 'Implementer'), created_at: '2026-09-01T00:00:00Z' };
-  const chat = (n: number) => ({ user: { login: 'maintainer' }, body: `comment ${n}`, created_at: '2026-09-02T00:00:00Z' });
+  const chat = (n: number) => ({ user: { login: 'maintainer' }, author_association: 'MEMBER', body: `comment ${n}`, created_at: '2026-09-02T00:00:00Z' });
 
   /** Pages as the API serves them: ascending, `page=1` oldest. */
   const apiOver = (pages: { user: { login: string }; body: string; created_at: string }[][]) => {
@@ -1222,7 +1222,7 @@ describe('kanon#1316 — the digest runs on a register that lists only some role
   // word is an App's, which is where the register's every row was needed.
   const comments = [
     { login: `${AGENT_LOGIN}[bot]`, body: signed('SCOPE-FIRST BAIL: which gateway?', 'Implementer'), createdAt: '2026-08-29T00:00:00Z' },
-    { login: 'a-maintainer', body: 'The new one. Go ahead.', createdAt: '2026-08-30T00:00:00Z' },
+    { login: 'a-maintainer', association: 'MEMBER', body: 'The new one. Go ahead.', createdAt: '2026-08-30T00:00:00Z' },
   ];
   const at = '2026-09-04T00:00:00Z';
   // And an App's comment after the stop is still an App's, not a human's answer.
@@ -1297,7 +1297,7 @@ describe('kanon#1321 — the digest runs with no register, or one without the Im
   // Implementer's, and the member reads as the sweep reads a conversation with no agent in it.
   const comments = [
     { login: `${AGENT_LOGIN}[bot]`, body: signed('SCOPE-FIRST BAIL: which gateway?', 'Implementer'), createdAt: '2026-08-29T00:00:00Z' },
-    { login: 'a-maintainer', body: 'The new one. Go ahead.', createdAt: '2026-08-30T00:00:00Z' },
+    { login: 'a-maintainer', association: 'MEMBER', body: 'The new one. Go ahead.', createdAt: '2026-08-30T00:00:00Z' },
   ];
   const classifyIn = (dir: string) => run(dir, `const { classifyDispatch, byImplementer } = await import(${href('project-digest.mjs')});
 const comments = ${JSON.stringify(comments)};

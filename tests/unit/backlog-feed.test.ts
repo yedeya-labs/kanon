@@ -282,7 +282,7 @@ describe('run', () => {
       if (args[0] === 'api' && args.includes('POST') && /\/comments$/.test(args[3] ?? '')) return '{}';
       if (args[0] === 'issue' && args[1] === 'view' && args.includes('comments')) {
         const n = Number(args[2]);
-        return JSON.stringify({ comments: (f.comments?.[n] ?? []).map((c) => ({ author: { login: c.login ?? 'someone' }, createdAt: c.at ?? '2026-01-01T00:00:00Z', body: c.body })) });
+        return JSON.stringify({ comments: (f.comments?.[n] ?? []).map((c) => ({ author: { login: c.login ?? 'someone' }, authorAssociation: 'MEMBER', createdAt: c.at ?? '2026-01-01T00:00:00Z', body: c.body })) });
       }
       throw new Error(`unexpected gh ${a}`);
     };

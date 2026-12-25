@@ -22,7 +22,8 @@
 # events that token raises never start another workflow, so a sweep using it could re-label
 # and start nothing. The Implementer it watches mints from the same App, so the same login:
 # its comments are told from the agent's by their Lead role marker and the sweep's marker
-# (plan 0005 §3.3, `isSweepComment`), not by login.
+# (plan 0005 §3.3, `isSweepComment`), not by login. Whose other comments count is
+# `authorKind`'s: a member's or a registered App's, never anyone else's (`K-AGENT-45`, kanon#1902).
 #
 # ── ITS COST ROWS: THE STORE FIRST, RUN ARTIFACTS WITHOUT ONE (plan 0004 §3.3, decision 3) ──
 # The sweep charges a re-dispatch attempt per marker comment it left, which counts DISPATCHES,
@@ -292,9 +293,9 @@ jobs:
           permission-actions: read
 
       # The one mechanical check on the identity constant (RA-918). A wrong App NAME is
-      # otherwise silent and expensive: the login never matches, `isSweep` falls back to the
-      # marker alone, and an unknown login counts as a person, so a markerless sweep comment
-      # reads as a reply and reaches re-dispatch. `app-slug` is what GitHub derives the
+      # otherwise silent and expensive: the login never matches, so none of the sweep's own
+      # comments counts as a re-dispatch (kanon#1902) and its attempts are unbounded. A register
+      # with no Lead row stops the sweep here, by name. `app-slug` is what GitHub derives the
       # comment author's login from, so this compares the constant with the identity minted.
       - name: Assert the minted App is the one the script expects
         env:

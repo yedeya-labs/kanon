@@ -21,7 +21,7 @@ const SWEEP_LOGIN = sweepLogin();
 const H = 3600e3;
 const now = Date.now();
 const issue = (number: number) => ({ number, title: `t${number}`, createdAt: new Date(now - 500 * H).toISOString() });
-const sweepAt = (h: number) => ({ login: SWEEP_LOGIN, body: `x ${MARKER}`, createdAt: new Date(now - h * H).toISOString() });
+const sweepAt = (h: number) => ({ login: SWEEP_LOGIN, body: asAgent(SWEEP_LOGIN, `x ${MARKER}`), createdAt: new Date(now - h * H).toISOString() });
 const agentAt = (h: number) => ({ login: AGENT_LOGIN, body: asAgent(AGENT_LOGIN, 'built it'), createdAt: new Date(now - h * H).toISOString() });
 /** Never answered, at the re-dispatch cap -> stop, agent-silent. */
 const fleetDown = (n: number) => classify(issue(n), [sweepAt(300), sweepAt(200)], false, { now });
