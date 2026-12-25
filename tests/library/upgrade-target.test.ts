@@ -420,11 +420,15 @@ describe("the target decides nothing by the repository's name", () => {
     expect(source).not.toMatch(/GITHUB_REPOSITORY|repository_owner|process\.env/);
     expect(KANON_REPO).toBe('yedeya-labs/kanon');
     expect(HARNESS).toBe('kanon-e2e/harness');
-    // The double refuses any other repository, and any search, so a passing resolve read neither.
-    const { calls } = github({});
-    const { api } = github({ latest: 'v0.46.0', candidates: { 'candidate-v0.47.0': 'c47' }, runs: { c47: [passed('c47')] } });
+    // The double refuses any other repository, and any search; the reads it recorded say the same.
+    const { api, calls } = github({ latest: 'v0.46.0', candidates: { 'candidate-v0.47.0': 'c47' }, runs: { c47: [passed('c47')] } });
     expect(resolveUpgradeTarget({ choice: 'candidates', pins: pinned('v0.45.0'), api }).target).toBe('candidate-v0.47.0');
-    expect(calls).toEqual([]);
+    expect(calls.some((p) => p.startsWith(`repos/${KANON_REPO}/`))).toBe(true);
+    expect(calls.some((p) => p === `repos/${HARNESS}` || p.startsWith(`repos/${HARNESS}/`))).toBe(true);
+    for (const path of calls) {
+      expect(path.startsWith(`repos/${KANON_REPO}/`) || path === `repos/${HARNESS}` || path.startsWith(`repos/${HARNESS}/`), path).toBe(true);
+      expect(path, path).not.toMatch(/(^|\/)search\//);
+    }
   });
 
   it('[LANE-24] no Kanon workflow calls the reader or the resolver: Kanon\'s pin job is unchanged', () => {

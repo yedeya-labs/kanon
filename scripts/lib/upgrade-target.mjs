@@ -35,7 +35,7 @@ import { E2E_CHECK, HARNESS, REPORTER_APP_ID, ghApi, reporterGate } from '../pro
 
 export { E2E_CHECK, HARNESS, REPORTER_APP_ID };
 
-/** Kanon's public repository, the one place a target is read from. */
+/** Kanon's public repository, where the releases and candidates are read. */
 export const KANON_REPO = 'yedeya-labs/kanon';
 
 const STABLE = /^v(\d+)\.(\d+)\.(\d+)$/;
