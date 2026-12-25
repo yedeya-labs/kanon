@@ -36,7 +36,7 @@
 // docs/status.md says. INCOMPLETE IS AN ERROR (`[STAT-3]`), as in every view.
 
 import { leadComments, HELD, HELD_MARKER, NEEDS_INFO, issueComments } from '../lead-reconcile.mjs';
-import { LANES, classify as classifyLane, commentRows, linkedPrIndex, liveRunsByIssue, LIVE_RUN_EVENTS, LIVE_RUN_STATUSES, norm, registerBotLogins } from '../dispatch-sweep.mjs';
+import { LANES, classify as classifyLane, commentRows, isPersons, linkedPrIndex, liveRunsByIssue, LIVE_RUN_EVENTS, LIVE_RUN_STATUSES, norm, registerBotLogins, resolveMembers } from '../dispatch-sweep.mjs';
 import { asRole } from '../lib/role-marker.mjs';
 import { BAIL_RE } from '../project-digest.mjs';
 import { DECISION_LABEL, askState } from '../lib/decision-asks.mjs';
@@ -215,6 +215,7 @@ async function view({ reader, repo, now }) {
   const running = new Map(LANES.map((lane) => [lane.key, liveRunsByIssue(live, inLane.filter((i) => i.labels.includes(lane.label)), lane, { now })]));
 
   const bots = registerBotLogins(register);
+  const isBot = (/** @type {string} */ login) => bots.has(norm(login));
   const agent = register.get('Implementer') ?? null;
   const lead = register.get('Lead') ?? null;
   /** @type {NeedsOwner['stops']} */
@@ -226,24 +227,26 @@ async function view({ reader, repo, now }) {
     const reasons = new Set(/** @type {StopReason[]} */ (STOP_LABELS.filter((l) => issue.labels.includes(l))));
     const lanes = LANES.filter((l) => issue.labels.includes(l.label));
     const comments = lanes.length || issue.labels.includes(HELD) ? await issueComments(issue.number, { reader, repo }) : [];
+    // Only a member's comment answers the Implementer (kanon#1902), so each author is placed first.
+    const rows = lanes.length ? await resolveMembers(commentRows(comments), { repo, get: (path) => reader.get(path), bot: isBot }) : [];
     for (const lane of lanes) {
-      const rows = commentRows(comments);
       const v = classifyLane(issue, rows, Boolean(isLinked(issue.number)), {
         lane,
         now,
         liveRun: running.get(lane.key)?.get(issue.number) ?? null,
-        isBot: (/** @type {string} */ login) => bots.has(norm(login)),
+        isBot,
         agent,
         sweep: lead,
       });
+      if (v.authorsUnread) reader.failed?.(new ReadError(`the authors of #${issue.number}'s comments`, `whether a member wrote ${v.authorsUnread} of them is unknown`));
       if (!SPOKE_LAST.has(v.state) && v.state !== 'decision-held') continue;
       const lastWord = rows.filter((c) => agent != null && asRole('Implementer', { login: c.login, expected: agent, body: c.body })).at(-1);
       const bail = lastWord && BAIL_RE.test(lastWord.body) ? lastWord : null;
       // ASKED ABOUT IS STILL A STOP (kanon#1832). The implement lane's `bail-ask` labels a
       // member's bail `decision:needed` (kanon#1649), which the sweep reads before anything else,
       // so it says `decision-held` and never whether anyone spoke after the bail. Read that here as
-      // the sweep reads it in its other states: nobody but an App after the bail.
-      const answered = (/** @type {{ createdAt?: string }} */ b) => rows.some((c) => !bots.has(norm(c.login)) && Date.parse(c.createdAt ?? '') > Date.parse(b.createdAt ?? ''));
+      // the sweep reads it in its other states: no member after the bail.
+      const answered = (/** @type {{ createdAt?: string }} */ b) => rows.some((c) => isPersons(c, isBot) && Date.parse(c.createdAt ?? '') > Date.parse(b.createdAt ?? ''));
       if (v.state === 'decision-held') {
         if (bail && !answered(bail)) reasons.add('scope-first-bail');
       } else if (bail) reasons.add('scope-first-bail');

@@ -206,6 +206,24 @@ describe('the needs-the-Owner view', () => {
     expect(JSON.stringify(v)).not.toMatch(/PRIVATE|SCOPE-FIRST|Go ahead/);
   });
 
+  it('[STAT-10] only a member\'s comment answers the Implementer, and an author it can\'t place is an error (kanon#1902)', async () => {
+    const thread = (association: string | null, labels = ['agent:implement']): OwnerIssue[] => [{ number: 80, title: 'Add tags', labels, comments: [implementer('SCOPE-FIRST BAIL — auth.', STALE), { login: 'someone', association, body: 'Go ahead.', createdAt: FRESH }] }];
+    const perms = (triage: boolean) => ({ role_name: 'x', user: { permissions: { pull: true, triage } } });
+    const read = (issues: OwnerIssue[], lookup: () => unknown) => {
+      const w = ownerWorld({ issues, overrides: { get: (p) => (p.endsWith('/collaborators/someone/permission') ? lookup() : undefined) } });
+      return needsOwnerView({ reader: w.reader, repo: w.repo, now: READ_AT }).then((v: Any) => v.stops.map((s: Any) => s.number));
+    };
+    const http = (status: number) => () => { throw new ReadError('GET permission', 'refused', { status }); };
+    for (const labels of [['agent:implement'], ['agent:implement', 'decision:needed']]) {
+      expect(await read(thread('NONE', labels), () => perms(false)), 'a stranger').toEqual([80]);
+      expect(await read(thread('NONE', labels), http(404)), 'no such user').toEqual([80]);
+      expect(await read(thread('CONTRIBUTOR', labels), () => perms(true)), 'a private member').toEqual([]);
+      expect(await read(thread('MEMBER', labels), http(500)), 'a member, never looked up').toEqual([]);
+      await expect(read(thread('NONE', labels), http(403)), 'a refused lookup').rejects.toThrow(IncompleteRead);
+      await expect(read(thread(null, labels), http(500)), 'no association').rejects.toThrow(/the authors of #80's comments/);
+    }
+  });
+
   it('[STAT-1] reads only through its reader, asking REST GETs and GraphQL queries, and writes nothing while it reads', async () => {
     const w = world();
     const v: Any = await needsOwnerView({ reader: w.reader, repo: w.repo, now: READ_AT });

@@ -103,6 +103,7 @@ async function view(project, { reader, repo, failures }) {
       sweep: register.get('Lead') ?? null,
       ...opts,
     }),
+    isBot: (/** @type {string} */ login) => bots.has(norm(login)),
     explorer: register.get('Explorer') ?? null,
     lead: register.get('Lead') ?? null,
   });

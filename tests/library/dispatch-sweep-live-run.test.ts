@@ -113,9 +113,9 @@ describe('a lane run still queued or in progress is matched to its issue', () =>
 describe('an issue with a live run reads `running`, never `never-ran`, and is not dispatched', () => {
   const at = (iso: string) => Date.parse(iso);
   const liveRun = { id: 40168273113, status: 'in_progress', at: at('2026-10-25T06:12:21Z') };
-  const sweepComment = (iso: string) => ({ login: 'example-lead', createdAt: iso, body: `${MARKER}\n${laneTag(implement)}\nRe-dispatching` });
+  const sweepComment = (iso: string) => ({ login: 'example-lead', createdAt: iso, body: asAgent('example-lead', `${MARKER}\n${laneTag(implement)}\nRe-dispatching`) });
   const agent = (iso: string) => ({ login: AGENT_LOGIN, createdAt: iso, body: asAgent(AGENT_LOGIN, 'Plan: building it.') });
-  const human = (iso: string) => ({ login: 'maintainer', createdAt: iso, body: 'Go ahead.' });
+  const human = (iso: string) => ({ login: 'maintainer', association: 'MEMBER', createdAt: iso, body: 'Go ahead.' });
 
   it('#1355 as the sweep met it: labelled 14 minutes before, no comment yet, the run in progress', () => {
     expect(classify(issue, [], false, { now: SWEPT, lane: implement })).toMatchObject({ state: 'never-ran', act: 'dispatch' });
@@ -188,9 +188,9 @@ describe('an issue with a live run reads `running`, never `never-ran`, and is no
 
 describe('an unread run list holds every issue the sweep would act on (kanon#1904, K-PRIN-10)', () => {
   const at = (iso: string) => Date.parse(iso);
-  const sweepComment = (iso: string) => ({ login: 'example-lead', createdAt: iso, body: `${MARKER}\n${laneTag(implement)}\nRe-dispatching` });
+  const sweepComment = (iso: string) => ({ login: 'example-lead', createdAt: iso, body: asAgent('example-lead', `${MARKER}\n${laneTag(implement)}\nRe-dispatching`) });
   const agent = (iso: string) => ({ login: AGENT_LOGIN, createdAt: iso, body: asAgent(AGENT_LOGIN, 'Plan: building it.') });
-  const human = (iso: string) => ({ login: 'maintainer', createdAt: iso, body: 'Go ahead.' });
+  const human = (iso: string) => ({ login: 'maintainer', association: 'MEMBER', createdAt: iso, body: 'Go ahead.' });
   const unread = { now: SWEPT, lane: implement, liveRun: null, runsUnread: true };
 
   it('#1355 as the sweep met it, with the runs unread: still `never-ran`, and held, not dispatched', () => {
@@ -302,7 +302,7 @@ describe('the sweep, run end to end, holds an issue whose run is going', SPAWNS,
     const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString().slice(0, 19) + 'Z';
     const comments = [
       { author: { login: AGENT_LOGIN }, createdAt: ago(120), body: asAgent(AGENT_LOGIN, 'Scope first: this needs a decision.') },
-      { author: { login: 'maintainer' }, createdAt: ago(15), body: 'Go ahead with the first option.' },
+      { author: { login: 'maintainer' }, authorAssociation: 'MEMBER', createdAt: ago(15), body: 'Go ahead with the first option.' },
     ];
     const restarted = JSON.stringify({ total_count: 1, workflow_runs: [run({ id: 98, event: 'issue_comment', display_title: 'Add the release view', created_at: ago(14) })] });
     const r = sweep(restarted, { event: 'issue_comment', comments });

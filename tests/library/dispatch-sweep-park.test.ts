@@ -17,7 +17,7 @@ const AGENT_LOGIN = agentLogin();
 const [implement, triage] = LANES;
 const NOW = Date.parse('2026-10-04T12:00:00Z');
 const agent = { login: AGENT_LOGIN, createdAt: '2026-10-01T00:00:00Z', body: asAgent(AGENT_LOGIN, 'Plan: … SCOPE-FIRST BAIL') };
-const human = { login: 'maintainer', createdAt: '2026-10-02T00:00:00Z', body: 'Built by hand, do not re-dispatch.' };
+const human = { login: 'maintainer', association: 'MEMBER', createdAt: '2026-10-02T00:00:00Z', body: 'Built by hand, do not re-dispatch.' };
 const issue = (labels: string[]) => ({ number: 7, title: 't', labels: labels.map((name) => ({ name })) });
 
 describe('the implement lane leaves an issue a human parked with `qa:needs-info`', () => {
@@ -34,7 +34,7 @@ describe('the implement lane leaves an issue a human parked with `qa:needs-info`
   });
 
   it('a parked issue is never stopped, even with its attempts spent and a capped run on record', () => {
-    const sweep = (at: string) => ({ login: 'example-lead', createdAt: at, body: '<!-- qa:dispatch-sweep -->' });
+    const sweep = (at: string) => ({ login: 'example-lead', createdAt: at, body: asAgent('example-lead', '<!-- qa:dispatch-sweep -->') });
     const comments = [sweep('2026-09-01T00:00:00Z'), sweep('2026-09-05T00:00:00Z')];
     const v = classify(issue(['agent:implement', 'qa:needs-info']), comments, false,
       { now: NOW, lane: implement, exhaustedAt: Date.parse('2026-09-06T00:00:00Z') });

@@ -6,7 +6,7 @@ import { writeStub } from '../unit/helpers/stub-bin.js';
 import { ESCALATE_PATHS } from './helpers/escalations.js';
 
 const { appLogin } = await import('../../scripts/app-register.mjs');
-const { IMPLEMENTER_STATUS, headerLine, markerPhase, setMarkerPhase } = await import('../../scripts/lib/role-marker.mjs');
+const { IMPLEMENTER_STATUS, headerLine, markerPhase, setMarkerPhase, signed } = await import('../../scripts/lib/role-marker.mjs');
 const { mergeVerdict, holdOn, readPr, ESCALATION_HEADER } = await import('../../scripts/merge-gate.mjs');
 const { mergerMarker } = await import('../../scripts/lib/protocol-spellings.mjs');
 const { classify, isSweepComment, MARKER } = await import('../../scripts/dispatch-sweep.mjs');
@@ -221,14 +221,17 @@ describe('plan 0005 L3: the Merger refuses a pull request that touches docs/proj
   });
 });
 
-describe('the sweep marker still counts on its own', () => {
-  it('reads a comment carrying the sweep MARKER as the sweep\'s under both phases', () => {
-    for (const phase of ['additive', 'required'] as const) {
-      setMarkerPhase(phase);
-      const v = classify({ number: 1, title: 't', createdAt: ago(1000) },
-        [{ login: login('Lead'), createdAt: ago(100), body: `${MARKER}\nre-dispatching` }, { login: 'a-human', createdAt: ago(50), body: 'stop' }],
-        false, { now: NOW });
-      expect(v.state).toBe('human-held');
-    }
+describe('the sweep\'s own comment', () => {
+  it('counts by the Lead\'s login and, once required, its role marker, never by the sweep MARKER alone (kanon#1902)', () => {
+    const stop = { login: 'a-human', association: 'MEMBER', createdAt: ago(50), body: 'stop' };
+    const read = (body: string) => classify({ number: 1, title: 't', createdAt: ago(1000) },
+      [{ login: login('Lead'), createdAt: ago(100), body }, stop], false, { now: NOW });
+    const bare = `${MARKER}\nre-dispatching`;
+    setMarkerPhase('additive');
+    expect(read(bare)).toMatchObject({ state: 'human-held', redispatches: 1 });
+    setMarkerPhase('required');
+    expect(read(bare)).toMatchObject({ state: 'never-ran', redispatches: 0 });
+    expect(read(signed(bare, 'Lead'))).toMatchObject({ state: 'human-held', redispatches: 1 });
+    expect(read(signed(bare, 'Implementer')), 'another role of the App').toMatchObject({ redispatches: 0 });
   });
 });

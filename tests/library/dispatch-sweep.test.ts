@@ -42,6 +42,7 @@ const comment = (login: string, hours: number, body = 'hello') => ({
   login,
   createdAt: ago(hours),
   body: asAgent(login, body),
+  association: 'MEMBER',
 });
 // The sweep runs as its OWN App, deliberately not as the implementer it watches.
 const sweepComment = (hours: number) => comment(SWEEP_LOGIN, hours, `${MARKER}\nre-dispatching`);
@@ -62,7 +63,7 @@ describe('login normalisation', () => {
     expect(isBot(appLogin('Releaser'))).toBe(true);
   });
 
-  it('treats an unknown login as human, erring toward re-dispatch not toward stalling', () => {
+  it('does not call an unknown login one of the pipeline\'s Apps', () => {
     expect(isBot('some-new-contributor')).toBe(false);
   });
 });
@@ -339,7 +340,7 @@ describe('RA-1517 — a dispatch that never reached the model is not an attempt'
   const H = 3600e3;
   const now = Date.now();
   const issue = (n: number) => ({ number: n, title: `t${n}`, createdAt: new Date(now - 500 * H).toISOString() });
-  const sweepAt = (h: number) => ({ login: SWEEP_LOGIN, body: `x ${MARKER}`, createdAt: new Date(now - h * H).toISOString() });
+  const sweepAt = (h: number) => ({ login: SWEEP_LOGIN, body: asAgent(SWEEP_LOGIN, `x ${MARKER}`), createdAt: new Date(now - h * H).toISOString() });
 
   describe('unreachedByIssue', () => {
     // One sweep comment at 2026-09-02T00:00Z, and every row lands ten minutes behind it
@@ -595,9 +596,9 @@ describe('the mass-strip circuit breaker (RA-916)', () => {
   const H = 3600e3;
   const now = Date.now();
   const issue = (number: number) => ({ number, title: `t${number}`, createdAt: new Date(now - 500 * H).toISOString() });
-  const sweepAt = (h: number) => ({ login: SWEEP_LOGIN, body: `x ${MARKER}`, createdAt: new Date(now - h * H).toISOString() });
+  const sweepAt = (h: number) => ({ login: SWEEP_LOGIN, body: asAgent(SWEEP_LOGIN, `x ${MARKER}`), createdAt: new Date(now - h * H).toISOString() });
   const agentAt = (h: number) => ({ login: AGENT_LOGIN, body: asAgent(AGENT_LOGIN, 'built it'), createdAt: new Date(now - h * H).toISOString() });
-  const humanAt = (h: number) => ({ login: 'geoffry', body: 'stop, this needs design', createdAt: new Date(now - h * H).toISOString() });
+  const humanAt = (h: number) => ({ login: 'geoffry', association: 'MEMBER', body: 'stop, this needs design', createdAt: new Date(now - h * H).toISOString() });
 
   /** An issue the implementer never answered, at the re-dispatch cap -> exhausted/stop. */
   const fleetDown = (n: number) => classify(issue(n), [sweepAt(300), sweepAt(200)], false, { now });
@@ -871,7 +872,7 @@ describe('the qa:needs-triage lane (RA-1336)', () => {
 
   const [implement, triage] = LANES;
   const at = (login: string, hours: number, body = 'hello') =>
-    ({ login, createdAt: ago(hours), body: asAgent(login, body) });
+    ({ login, association: 'MEMBER', createdAt: ago(hours), body: asAgent(login, body) });
   const bug = { number: 903, title: 'bug(admin): …', createdAt: ago(300) };
   const v = (comments: ReturnType<typeof at>[], lane = triage, opts = {}) =>
     classify(bug, comments, false, { now: NOW, lane, ...opts });
@@ -939,6 +940,7 @@ describe('the qa:needs-triage lane (RA-1336)', () => {
     const implementSweep = at(SWEEP_LOGIN, 200, `${MARKER}\n${laneTag(implement)}\nre-dispatching`);
     const objection = at('a-human', 100, 'stop, this is by design');
     expect(v([implementSweep, objection], implement).state, 'the addressed lane holds').toBe('human-held');
+    expect(v([implementSweep, { ...objection, association: 'NONE' }], implement).state, 'a non-member\'s objection holds nothing (kanon#1902)').toBe('never-ran');
     const other = v([implementSweep, objection], triage);
     expect(other.state, 'the other lane is not held').not.toBe('human-held');
     expect(other.act).toBe('dispatch');
@@ -1004,7 +1006,7 @@ describe('a terminal triage verdict leaves the lane (RA-1380)', () => {
   // Chromium on a closed question.
   const [implement, triage] = LANES;
   const at = (login: string, hours: number, body = 'hello') =>
-    ({ login, createdAt: ago(hours), body: asAgent(login, body) });
+    ({ login, association: 'MEMBER', createdAt: ago(hours), body: asAgent(login, body) });
   const bug = (labels: string[]) =>
     ({ number: 903, title: 'bug(x)', createdAt: ago(300), labels: labels.map((name) => ({ name })) });
   const v = (labels: string[], comments: ReturnType<typeof at>[] = [], hasPr = false) =>
@@ -1078,7 +1080,7 @@ describe('the attempt count and its floor come from ONE snapshot (RA-1587)', () 
   // unreached floor, once in the classify loop — and the comment that change added
   // claims both halves of `max(0, dispatched - unreached)` describe one set. With two
   // fetches that was true by construction rather than by fact.
-  const payload = { comments: [{ author: { login: AGENT_LOGIN }, createdAt: '2026-09-01T00:00:00Z', body: 'hi' }] };
+  const payload = { comments: [{ author: { login: AGENT_LOGIN }, authorAssociation: 'NONE', createdAt: '2026-09-01T00:00:00Z', body: 'hi' }] };
 
   it('fetches an issue once however many times a run asks', () => {
     const calls: string[][] = [];
@@ -1325,7 +1327,7 @@ describe('RA-1781 — exhaustedAtByIssue reads the LATEST row only', () => {
 describe('kanon#380 — an unmarked implementer comment is named, not only read as silence', () => {
   const [implement] = LANES;
   // Posted by the implementer's App with its header left off: since L4 `classify` does not read it as the agent.
-  const unmarked = (hours: number, body = 'Stopping: this needs design.') => ({ login: `${AGENT_LOGIN}[bot]`, createdAt: ago(hours), body });
+  const unmarked = (hours: number, body = 'Stopping: this needs design.') => ({ login: `${AGENT_LOGIN}[bot]`, association: 'NONE', createdAt: ago(hours), body });
 
   it('still reads `never-ran`, as the marker rule says, but counts the comment on the verdict', () => {
     const v = verdict([unmarked(100)]);
@@ -1344,7 +1346,7 @@ describe('kanon#380 — an unmarked implementer comment is named, not only read 
 
   it("never counts another role's comment on the same App, or someone else's", () => {
     expect(verdict([unmarked(100, '**Lead** <!-- kanon:role=lead -->\n\nnote')]).unmarked, "the Lead's").toBe(0);
-    expect(verdict([{ ...unmarked(100), login: 'a-human' }]).unmarked, "a person's").toBe(0);
+    expect(verdict([{ ...unmarked(100), login: 'a-human', association: 'MEMBER' }]).unmarked, "a person's").toBe(0);
     expect(verdict([unmarked(100, asAgent(AGENT_LOGIN, 'done'))]).unmarked, 'a marked one').toBe(0);
   });
 

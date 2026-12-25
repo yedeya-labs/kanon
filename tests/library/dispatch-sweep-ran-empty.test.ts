@@ -23,7 +23,7 @@ const [implement, triage] = LANES;
 const NOW = Date.parse('2026-10-04T12:00:00Z');
 const RUN_AT = Date.parse('2026-10-04T10:00:00Z');
 const agent = (at: string) => ({ login: AGENT_LOGIN, createdAt: at, body: asAgent(AGENT_LOGIN, 'Progress: half done, continuing next run.') });
-const sweep = (at: string) => ({ login: 'example-lead', createdAt: at, body: `${MARKER}\n${laneTag(implement)}\nRe-dispatching` });
+const sweep = (at: string) => ({ login: 'example-lead', createdAt: at, body: asAgent('example-lead', `${MARKER}\n${laneTag(implement)}\nRe-dispatching`) });
 const issue = { number: 7, title: 't', labels: [{ name: 'agent:implement' }] };
 const run = (comments: Array<{ login: string, createdAt: string, body: string }>, opts: Record<string, unknown> = {}) =>
   classify(issue, comments, false, { now: NOW, lane: implement, emptyAt: RUN_AT, ...opts });
@@ -66,7 +66,7 @@ describe('a latest run that left nothing lifts the conversation\'s waiting state
     expect(classify(issue, [agent('2026-09-01T00:00:00Z')], true, { now: NOW, lane: implement, emptyAt: RUN_AT }).state).toBe('has-pr');
     const parked = { ...issue, labels: [{ name: 'agent:implement' }, { name: 'qa:needs-info' }] };
     expect(classify(parked, [agent('2026-09-01T00:00:00Z')], false, { now: NOW, lane: implement, emptyAt: RUN_AT }).state).toBe('parked');
-    const held = [sweep('2026-09-01T00:00:00Z'), { login: 'maintainer', createdAt: '2026-09-02T00:00:00Z', body: 'Hold.' }];
+    const held = [sweep('2026-09-01T00:00:00Z'), { login: 'maintainer', association: 'MEMBER', createdAt: '2026-09-02T00:00:00Z', body: 'Hold.' }];
     expect(run(held).state).toBe('human-held');
     expect(run([]).state).toBe('never-ran');
   });
