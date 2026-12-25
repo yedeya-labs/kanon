@@ -33,6 +33,7 @@ const EVENT_OF: Record<Trigger, string> = {
   // kanon#1649: a reply that restarts the Implementer after a scope-first bail.
   'issue-comment': 'issue_comment:created',
   'pr-target-merged': 'pull_request_target:closed',
+  'merge-pushed': 'workflow_run:completed',
   schedule: 'schedule',
   'release-published': 'release:published',
 };

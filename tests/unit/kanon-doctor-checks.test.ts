@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { appSecrets, callerFile, ciFile, hookFile, missingEventTypes, TRIGGERS } from '../../cli/callers.mjs';
 import { rulesetBody } from '../../cli/init.mjs';
-import { branchPattern, branchWorkflows, checkJobs, checkReporters, doctor, EXIT, parseArgs, runWorkflows, SCHEMA, startsOnMerge, templateRunCallers, WAIVER_LABEL } from '../../cli/doctor.mjs';
+import { branchPattern, branchWorkflows, checkJobs, checkReporters, doctor, EXIT, parseArgs, runWorkflows, SCHEMA, templateRunCallers, WAIVER_LABEL } from '../../cli/doctor.mjs';
 import { checkout, fakeGitHub, healthyFiles, identitiesOf, ids, LANES, no, ok, PINNED, registerText, REPO, REQ, run, scratch, type Gh, type Result } from './helpers/doctor.js';
 import { SPAWNS } from './helpers/spawns.js';
 import { callerNameFindings, FAILS_FROM, FIXED_CALLERS } from '../../actions/lane-check/caller-names.mjs';
@@ -96,6 +96,18 @@ describe('kanon doctor on what an installation lacks', () => {
     const f = r.json.findings.find((x: { id: string }) => x.id === 'caller.grant-missing');
     expect(f).toMatchObject({ subject: '.github/workflows/agent-triage.yml' });
     expect(f.fix.commands).toContain('  issues: read');
+  });
+
+  // kanon#1913: the Overseer's gate reads who merged, so a caller from before is named, and blocks.
+  it("names an Overseer caller that doesn't grant pull-requests: read, and blocks on it", async () => {
+    const files = healthyFiles();
+    const text = callerFile('agent-overseer', REQ.lanes['agent-overseer']!, { release: PINNED, ciName: 'CI', defaultBranch: 'main' });
+    expect(text).toContain('  pull-requests: read\n');
+    files['.github/workflows/agent-overseer.yml'] = text.replace('  pull-requests: read\n', '');
+    const r = await run(checkout(files), fakeGitHub(), ['--json']);
+    const f = r.json.findings.find((x: { id: string }) => x.id === 'caller.grant-missing');
+    expect(f).toMatchObject({ subject: '.github/workflows/agent-overseer.yml', blocking: true });
+    expect(f.fix.commands).toContain('  pull-requests: read');
   });
 
   it('names a caller granting write-all as what it is, with the lane\'s grant written out as the fix', async () => {
@@ -601,13 +613,10 @@ describe('kanon doctor and the job behind a required check, through a merge queu
 
 // #452 (#79): a merge through a merge queue doesn't start a lane on CI finishing on the default
 // branch, so doctor notes it, in the catalogue's words, for a lane the repository calls. It blocks
-// nothing. #484: the rebase lane's caller starts it on the merged pull request instead, so doctor
-// notes a rebase caller without that trigger, which an upgrade of the pin alone doesn't add.
-describe('kanon doctor and a lane a merge queue changes (#452, #484)', () => {
+// nothing. The rebase lane judges who merged (#1913), so a merge through the queue starts it.
+describe('kanon doctor and a lane a merge queue changes (#452)', () => {
   const rebaseCaller = callerFile('agent-rebase', REQ.lanes['agent-rebase']!, { release: PINNED, ciName: 'CI', defaultBranch: 'main' });
-  // A caller written before #484: the same, without the merged-pull-request trigger.
-  const before484 = rebaseCaller.replace(/ {2}# A merged pull request[^\n]*\n[^\n]*\n {2}pull_request_target:\n {4}types: \[closed\]\n {4}branches: \[main\]\n/, '');
-  const withRebase = (text = rebaseCaller) => ({ ...healthyFiles(), '.github/workflows/agent-rebase.yml': text });
+  const withRebase = () => ({ ...healthyFiles(), '.github/workflows/agent-rebase.yml': rebaseCaller });
   const withMerge = () => ({ ...healthyFiles(), '.github/workflows/agent-merge.yml': callerFile('agent-merge', REQ.lanes['agent-merge']!, { release: PINNED, ciName: 'CI', defaultBranch: 'main' }) });
   const noteOf = (r: Result) => (r.json.notes as string[]).filter((n) => n.includes('merges through a merge queue'));
   const queued = () => {
@@ -623,21 +632,12 @@ describe('kanon doctor and a lane a merge queue changes (#452, #484)', () => {
   });
 
   it("notes nothing for the rebase caller kanon init writes, which a merge through the queue starts", async () => {
-    expect(before484).not.toBe(rebaseCaller);
-    expect(before484).not.toContain('pull_request_target');
+    expect(rebaseCaller).not.toContain('pull_request_target');
     expect(noteOf(await run(checkout(withRebase()), queued(), ['--json']))).toEqual([]);
-  });
-
-  it('notes a rebase caller without the merged-pull-request trigger, by file, with what to add', async () => {
-    const notes = noteOf(await run(checkout(withRebase(before484)), queued(), ['--json']));
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain('.github/workflows/agent-rebase.yml calls agent-rebase without a trigger on a merged pull request');
-    expect(notes[0]).toContain('`pull_request_target: { types: [closed], branches: [main] }`');
   });
 
   it('notes nothing without a merge queue, or for a lane the repository does not call', async () => {
     expect(noteOf(await run(checkout(withMerge()), fakeGitHub(), ['--json']))).toEqual([]);
-    expect(noteOf(await run(checkout(withRebase(before484)), fakeGitHub(), ['--json']))).toEqual([]);
     expect(noteOf(await run(checkout(healthyFiles()), queued(), ['--json']))).toEqual([]);
   });
 });
@@ -814,25 +814,6 @@ describe('templateRunCallers: the callers the template names in a lane\'s workfl
     expect(runWorkflows({ on: { workflow_run: { workflows: 'CI' } } })).toEqual(['CI']);
     expect(runWorkflows({ on: { workflow_run: null } })).toEqual([]);
     expect(runWorkflows({ on: 'workflow_run' })).toEqual([]);
-  });
-});
-
-describe('startsOnMerge: whether a caller runs on a pull request closed on the branch (#484)', () => {
-  const wf = (on: unknown) => ({ on });
-  it('needs `closed` in the types, which the default types lack', () => {
-    expect(startsOnMerge(wf({ pull_request_target: { types: ['closed'], branches: ['main'] } }), 'main')).toBe(true);
-    expect(startsOnMerge(wf({ pull_request_target: { types: 'closed' } }), 'main')).toBe(true);
-    expect(startsOnMerge(wf({ pull_request_target: { types: ['opened', 'labeled'] } }), 'main')).toBe(false);
-    expect(startsOnMerge(wf({ pull_request_target: null }), 'main')).toBe(false);
-    expect(startsOnMerge(wf({ pull_request: { types: ['closed'] } }), 'main')).toBe(false);
-    expect(startsOnMerge(wf('pull_request_target'), 'main')).toBe(false);
-    expect(startsOnMerge(wf(['pull_request_target']), 'main')).toBe(false);
-  });
-  it('and a branch filter that admits the branch', () => {
-    expect(startsOnMerge(wf({ pull_request_target: { types: ['closed'], branches: ['trunk'] } }), 'main')).toBe(false);
-    expect(startsOnMerge(wf({ pull_request_target: { types: ['closed'], branches: ['releases/**'] } }), 'main')).toBe(true);
-    expect(startsOnMerge(wf({ pull_request_target: { types: ['closed'], 'branches-ignore': ['main'] } }), 'main')).toBe(false);
-    expect(startsOnMerge(wf({ pull_request_target: { types: ['closed'], 'branches-ignore': ['other'] } }), 'main')).toBe(true);
   });
 });
 

@@ -22,7 +22,6 @@ type Trigger = {
   review?: boolean;
   ci?: 'any' | 'default';
   openers?: string[];
-  merged?: boolean;
   pinMoved?: boolean;
   schedule?: string;
   dispatch?: Record<string, boolean>;
@@ -32,7 +31,7 @@ type Trigger = {
 };
 
 /** Every key a `TRIGGERS` entry may carry. A new kind of trigger needs a phrase below first. */
-const KNOWN = new Set(['name', 'job', 'issues', 'comments', 'pr', 'prTarget', 'review', 'ci', 'openers', 'merged', 'pinMoved', 'schedule', 'dispatch', 'deployRun', 'reask', 'release']);
+const KNOWN = new Set(['name', 'job', 'issues', 'comments', 'pr', 'prTarget', 'review', 'ci', 'openers', 'pinMoved', 'schedule', 'dispatch', 'deployRun', 'reask', 'release']);
 
 const VERB: Record<string, string> = { labeled: 'labelled', opened: 'opened', closed: 'closed', milestoned: 'put on a milestone', ready_for_review: 'marked ready for review' };
 const verbs = (events: string[]) => events.map((e) => {
@@ -76,7 +75,6 @@ const phrases = (t: Trigger): string[] => {
   if (t.release) out.push('a release published');
   if (t.prTarget) out.push(`a pull request ${verbs(t.prTarget)}`);
   if (t.review) out.push('a review submitted');
-  if (t.merged) out.push('a pull request merged');
   if (t.schedule) out.push(cadence(t.schedule));
   if (t.pinMoved) out.push('a merged change to its caller');
   // kanon#833: the re-ask, a run of a lane whose runs this one recovers.

@@ -306,6 +306,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
       actions: write
       id-token: write
     uses: $/.github/workflows/agent-overseer.yml

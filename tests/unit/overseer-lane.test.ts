@@ -492,12 +492,12 @@ describe('the workflow around it', () => {
   });
 
   it('the caller grants what the store job, the agent job and the delete job need', () => {
-    expect(caller.permissions).toEqual({ contents: 'read', issues: 'read', actions: 'write', 'id-token': 'write' });
+    expect(caller.permissions).toEqual({ contents: 'read', issues: 'read', 'pull-requests': 'read', actions: 'write', 'id-token': 'write' });
   });
 
   it('serialises runs, admits only its caller\'s triggers, and bounds every job', () => {
     expect({ ...wf.concurrency, group: realGroup(wf.concurrency.group) }).toEqual({ group: 'agent-overseer', 'cancel-in-progress': false, queue: 'max' });
-    expect(wf.jobs.gate!.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true)");
+    expect(wf.jobs.gate!.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true)");
     for (const [name, job] of Object.entries(wf.jobs)) expect(job['timeout-minutes'], name).toBeGreaterThan(0);
   });
 
@@ -544,6 +544,15 @@ describe('the runtime-version trigger', () => {
     expect(admits('pull_request_target', 'closed', true)).toBe(true);
   });
 
+  it('starts it on a successful run a push to the default branch started, and on no other finished run (kanon#1913)', () => {
+    const PUSHED = { 'github.event_name': 'workflow_run', 'github.event.workflow_run.event': 'push', 'github.event.workflow_run.head_branch': 'main', 'github.event.repository.default_branch': 'main', 'github.event.workflow_run.conclusion': 'success' };
+    const starts = (over: object = {}) => value(parseCondition(String(gate.if)), { ...PUSHED, ...over });
+    expect(starts()).toBe(true);
+    expect(starts({ 'github.event.workflow_run.event': 'pull_request' })).toBe(false);
+    expect(starts({ 'github.event.workflow_run.head_branch': 'feature-a' })).toBe(false);
+    for (const conclusion of ['failure', 'cancelled', 'skipped']) expect(starts({ 'github.event.workflow_run.conclusion': conclusion }), conclusion).toBe(false);
+  });
+
   it('turns away a pull request closed unmerged, any other action, and the smoke run\'s events', () => {
     expect(admits('pull_request_target', 'closed', false)).toBe(false);
     expect(admits('pull_request_target', 'opened', false)).toBe(false);
@@ -566,25 +575,25 @@ describe('the runtime-version trigger', () => {
     // Everything that spends goes through the export: the agent's job needs it to succeed. It
     // also needs the gate, for the capability watch the gate read (kanon#477).
     expect(overseer.needs).toEqual(['gate', 'export', 'telemetry']);
-    expect(wf.jobs.telemetry!.if).toBe("needs.gate.outputs.member == 'true' && needs.gate.outputs.due == 'true' && needs.gate.outputs.reader == 'true' && github.event_name != 'pull_request_target'");
+    expect(wf.jobs.telemetry!.if).toBe("needs.gate.outputs.member == 'true' && needs.gate.outputs.due == 'true' && needs.gate.outputs.reader == 'true' && github.event_name != 'workflow_run' && github.event_name != 'pull_request_target'");
   });
 
   // The review on #430: the agent must learn the trigger from the workflow, and on it the weekly
   // due test and the store's expected refusal must not cancel or taint the review it was run for.
   it('tells the agent its trigger, from the event, not by inference', () => {
     expect(prompt).toContain("THIS RUN'S TRIGGER is `${{ github.event_name }}`.");
-    expect(flat).toContain('`pull_request_target` is the RUNTIME-VERSION TRIGGER');
+    expect(flat).toContain('`workflow_run` (or `pull_request_target`, its older form) is the RUNTIME-VERSION TRIGGER');
   });
 
   it('makes the capability review due whatever the week on that trigger, and keeps the weekly due test otherwise', () => {
-    expect(flat).toContain('DUE TEST: ON THE RUNTIME-VERSION TRIGGER (`pull_request_target`) THE REVIEW IS ALWAYS DUE, whatever the week: skip this test and run it');
+    expect(flat).toContain('DUE TEST: ON THE RUNTIME-VERSION TRIGGER THE REVIEW IS ALWAYS DUE, whatever the week: skip this test and run it');
     expect(flat).toContain("Otherwise: if the last capability audit's line reads `ran, through …` AND that audit is dated in the CURRENT ISO week (Monday to Sunday, UTC), print exactly `Capability watch: not due this audit`");
     // The anchor rules hold: the triggered audit carries its delta and anchors the next run.
     expect(flat).toContain('A runtime-triggered audit is a capability audit like any other: it carries its `Ledger delta` and becomes the anchor');
   });
 
-  it('treats a degraded store as expected on that trigger, and as a finding otherwise', () => {
-    expect(flat).toContain('an unreadable store is a finding, not a pass. EXCEPT ON THE RUNTIME-VERSION TRIGGER (`pull_request_target`)');
+  it('treats a degraded store as expected on pull_request_target alone, and as a finding otherwise', () => {
+    expect(flat).toContain('an unreadable store is a finding, not a pass. EXCEPT ON `pull_request_target`:');
     expect(flat).toContain('so a `degraded` store is EXPECTED there. Say in one line that the store is not read on this trigger, and raise no finding for it. An `absent` store is judged as on any run.');
   });
 
@@ -683,7 +692,8 @@ describe('the telemetry read job (kanon#470)', () => {
     const reader = (wf.jobs.gate!.steps as Step[]).find((x) => x.id === 'reader')!;
     expect(reader.run).toBe('node "$KANON/scripts/overseer-telemetry.mjs" consent');
     expect(reader.env).toEqual({ GH_TOKEN: '${{ github.token }}', KANON_TELEMETRY_TOKEN_URL: '${{ vars.KANON_TELEMETRY_TOKEN_URL }}', KANON_TELEMETRY_AUDIENCE: '${{ vars.KANON_TELEMETRY_AUDIENCE }}' });
-    expect(wf.jobs.gate!.permissions).toEqual({ contents: 'read' });
+    // Pull requests read is the membership gate's, for who merged (kanon#1913).
+    expect(wf.jobs.gate!.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
     expect((wf.jobs.gate as { outputs?: Record<string, string> }).outputs?.reader).toBe('${{ steps.reader.outputs.reader }}');
   });
 
@@ -703,7 +713,7 @@ describe('the telemetry read job (kanon#470)', () => {
   });
 
   it('hands the agent\'s job a status and the artifact, never the role, and deletes the artifact after it', () => {
-    expect(handedIn(LANE_FILE, 'overseer', 'telemetry-status')).toBe("${{ needs.gate.outputs.reader == 'false' && 'not configured' || github.event_name == 'pull_request_target' && 'not run on this trigger' || (needs.telemetry.outputs.attempt == github.run_attempt && (needs.telemetry.outputs.status == 'ran' || needs.telemetry.outputs.status == 'not configured')) && needs.telemetry.outputs.status || 'failed' }}");
+    expect(handedIn(LANE_FILE, 'overseer', 'telemetry-status')).toBe("${{ needs.gate.outputs.reader == 'false' && 'not configured' || (github.event_name == 'workflow_run' || github.event_name == 'pull_request_target') && 'not run on this trigger' || (needs.telemetry.outputs.attempt == github.run_attempt && (needs.telemetry.outputs.status == 'ran' || needs.telemetry.outputs.status == 'not configured')) && needs.telemetry.outputs.status || 'failed' }}");
     expect(handedIn(LANE_FILE, 'overseer', 'telemetry-artifact-name')).toBe('kanon-overseer-telemetry-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(JSON.stringify(overseer)).not.toContain('KANON_TELEMETRY_READER_ROLE');
     const del = wf.jobs['delete-telemetry']!;
@@ -731,7 +741,7 @@ describe('the telemetry read job (kanon#470)', () => {
     expect(flat).toContain('or `failed` (the read was tried and didn\'t work)');
     expect(flat).toContain('a missing file NEVER means that the telemetry store, the QA store or telemetry itself is absent or not installed, so never say so.');
     expect(flat).toContain('`cache-ttl: UNAVAILABLE — no cache-ttl.md (telemetry read: <status>)`');
-    expect(flat).toContain('ON THE RUNTIME-VERSION TRIGGER (`pull_request_target`) the status is `not run on this trigger`: report it as it is, in one line, and raise no finding for it.');
+    expect(flat).toContain('ON THE RUNTIME-VERSION TRIGGER the status is `not run on this trigger`: report it as it is, in one line, and raise no finding for it.');
     expect(flat).toContain('`not run on this trigger` (the runtime-version trigger, whose token the store refuses, so the read wasn\'t tried)');
   });
 
@@ -767,13 +777,14 @@ describe('the telemetry read job (kanon#470)', () => {
     it('runs the read job on the schedule and a dispatch, and not on the trigger', () => {
       expect(runs('schedule')).toBe(true);
       expect(runs('workflow_dispatch')).toBe(true);
+      expect(runs('workflow_run')).toBe(false);
       expect(runs('pull_request_target')).toBe(false);
     });
 
     it('hands the agent each of the four statuses', () => {
       expect(status({})).toBe('ran');
       expect(status({ 'needs.gate.outputs.reader': 'false' })).toBe('not configured');
-      expect(status({ 'github.event_name': 'pull_request_target', 'needs.telemetry.outputs.status': undefined, 'needs.telemetry.outputs.attempt': undefined })).toBe('not run on this trigger');
+      for (const event of ['workflow_run', 'pull_request_target']) expect(status({ 'github.event_name': event, 'needs.telemetry.outputs.status': undefined, 'needs.telemetry.outputs.attempt': undefined }), event).toBe('not run on this trigger');
       expect(status({ 'needs.gate.outputs.reader': 'false', 'github.event_name': 'pull_request_target' })).toBe('not configured');
       expect(status({ 'needs.telemetry.outputs.status': 'failed' })).toBe('failed');
       expect(status({ 'needs.telemetry.outputs.attempt': '2' })).toBe('failed');

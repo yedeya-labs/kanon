@@ -309,7 +309,7 @@ describe('no loop: the documented re-asks and Kanon\'s callers form no `workflow
       }));
       const release = /uses: yedeya-labs\/kanon\/\.github\/workflows\/[a-z-]+\.yml@(\S+)/.exec(text)![1]!;
       const spec = (JSON.parse(readFileSync('requirements.json', 'utf8')) as { lanes: Record<string, Parameters<typeof callerFile>[1]> }).lanes[lane]!;
-      const rendered = callerFile(lane, spec, { release, ciName: 'CI', defaultBranch: 'main', path: `${WF}/${file}`, names });
+      const rendered = callerFile(lane, spec, { release, ciName: 'CI', defaultBranch: 'main', names });
       const block = /\n( {2}# The re-ask:[^\n]*\n(?: {2}#[^\n]*\n)* {2}workflow_run:\n(?: {4}[^\n]*\n)+)/.exec(rendered)![1]!;
       expect(text).toContain(block);
     },

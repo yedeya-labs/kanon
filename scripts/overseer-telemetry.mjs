@@ -40,7 +40,7 @@
 // the read's status into the export's manifest as `telemetry`: `ran` (the read worked, and the two
 // files are Kanon's), `not configured` (the repository doesn't send telemetry, isn't registered
 // with the store yet, or this release doesn't publish the hosted store's URL), `not run on this
-// trigger` (the runtime-version trigger's `pull_request_target`, whose token the store refuses,
+// trigger` (the runtime-version trigger's `workflow_run`, whose token the store refuses,
 // so the lane doesn't try; the Owner's decision on kanon#499) or `failed` (the store refused the
 // read, or no partition could be read). The prompt reports that status and nothing more: a missing
 // file never means the store is absent. A repository whose own store hook writes the two files

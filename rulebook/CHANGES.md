@@ -135,6 +135,7 @@ Rules are listed in chapter order, and each rule's changes oldest first. A rule 
 ## `K-AGENT-45`
 
 - **2026-10-14.** The Owner decided that the issue backstop admits whoever opens an issue, on `issues: opened` alone, with no permission check, since it runs no model, reads no issue text and writes only a bucket and labels. [#768](https://github.com/yedeya-labs/kanon/issues/768), [#840](https://github.com/yedeya-labs/kanon/pull/840)
+- **2026-12-25.** After a push to the default branch, the rebase lane and the Overseer are judged by who merged each pull request the push carried, not by the pusher, and one refused merger, or a direct push, refuses the run. They started on `pull_request_target` before, which GitHub blocks by default on public repositories since 2026-12-04. The Owner chose `workflow_run` for both. [#1913](https://github.com/yedeya-labs/kanon/issues/1913)
 
 ## `K-AGENT-46`
 

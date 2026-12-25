@@ -1,0 +1,19 @@
+# Starts the Overseer's caller when a merge changes it, such as one that moves its Kanon pin
+# (docs/lanes.md, "The Overseer"). It does nothing but run: the caller follows its completion, by
+# the name below.
+name: Overseer trigger
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/overseer.yml
+
+permissions: {}
+
+jobs:
+  caller-changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "The Overseer's caller changed."

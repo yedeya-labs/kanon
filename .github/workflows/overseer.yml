@@ -12,18 +12,19 @@
 # one version.
 #
 # ITS TRIGGERS. The lane's weekly schedule and a dispatch, and the runtime-version trigger
-# (plan 0004 decision 12, amended 2026-10-06): a merged pull request that changes this file.
+# (plan 0004 decision 12, amended 2026-10-06): a merged pull request that changes this file,
+# through overseer-trigger.yml, which runs on that push and whose finished run starts this caller
+# (kanon#1913: GitHub blocks `pull_request_target` by default on a public repository, and
+# claude-code-action refuses a `push`).
 # The agent runtime Kanon's lanes run is the one the release below pins, so it moves only when
 # Dependabot moves that pin here. On that merge the lane compares the runtime version of the
 # release it now runs with the capability ledger's watermark (docs/qa/capability-ledger.md, on
 # the default branch) and audits only when the runtime is newer (the Owner's decisions on
-# kanon#423). On that trigger the store isn't read (its role trusts only `main`'s ref, and the
-# event's token names the pull request), so the export is degraded, as expected; its
-# membership gate admits the member who merged, `pull_request.merged_by`, which on a merge-queue
-# merge is the member who queued it. `pull_request_target` runs the default branch's copy of
-# this file, and nothing checks out the pull request. A release that predates the trigger turns
-# the event away at its gate job, so until the pin reaches one that has it, a merge here is a
-# skipped run.
+# kanon#423). Its membership gate admits the run only when a member made each merge the push
+# carried; through the merge queue that is the member who queued it. `workflow_run` runs the
+# default branch's copy of this file, and nothing checks out the pull request. A release that
+# predates the trigger turns the event away at its gate job, so until the pin reaches one that has
+# it, a merge here is a skipped run.
 #
 # THE QA STORE. Kanon's store hook is .github/actions/qa-store, so the store job exports the
 # Overseer's kind through it, and the agent's job reads the export without credentials. The hook
@@ -59,18 +60,19 @@ on:
   schedule:
     - cron: "0 7 * * 1"
   workflow_dispatch:
-  # The runtime-version trigger: a merged pull request that moves this file's Kanon pin.
-  pull_request_target:
-    types: [closed]
+  # The runtime-version trigger: a run of overseer-trigger.yml, which a merged pull request that
+  # moves this file's Kanon pin starts.
+  workflow_run:
+    workflows: [Overseer trigger]
+    types: [completed]
     branches: [main]
-    paths:
-      - .github/workflows/overseer.yml
 
 # The lane's ceiling: the store job needs `id-token`, the delete jobs `actions: write`, and the
 # agent's job reads the tree, issues and its own run.
 permissions:
   contents: read
   issues: read
+  pull-requests: read
   actions: write
   id-token: write
 

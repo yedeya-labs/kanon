@@ -148,7 +148,7 @@ describe('kanon init, a feature, three questions and one summary (plan 0007 G5)'
 
   it('takes the feature the called lanes make up by default, and lanes no feature makes up as custom, with no Feature bullet', async () => {
     const lanes = featureLanes('build');
-    const files = Object.fromEntries(lanes.map((l) => [`.github/workflows/${l}.yml`, callerFile(l, REQ.lanes[l]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'main', path: `.github/workflows/${l}.yml` })]));
+    const files = Object.fromEntries(lanes.map((l) => [`.github/workflows/${l}.yml`, callerFile(l, REQ.lanes[l]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'main' })]));
     const d = parse(await run(checkout(files), fakeGitHub(), ['--json', '--no-apps', '--dry-run']));
     expect(d.answers).toMatchObject({ feature: 'build', lanes });
     expect(d.summary.find((l) => l.answer === 'Feature')).toMatchObject({ source: 'inferred', reason: 'from the lanes the repository calls' });

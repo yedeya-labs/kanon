@@ -24,7 +24,7 @@ export const LANES = readdirSync(WORKFLOWS)
   .sort();
 
 /** The triggers each lane's caller holds (docs/lanes.md), as the event the gate sees. */
-export type Trigger = 'review' | 'issue-label' | 'issue-opened' | 'pr-label' | 'merged' | 'issue-closed' | 'dispatch' | 'ci-finished' | 'pr-target-label' | 'pr-target-opened' | 'pr-target-ready' | 'pr-target-milestoned' | 'issue-comment' | 'pr-target-merged' | 'schedule' | 'deploy-failed' | 'lane-finished' | 'release-published';
+export type Trigger = 'review' | 'issue-label' | 'issue-opened' | 'pr-label' | 'merged' | 'issue-closed' | 'dispatch' | 'ci-finished' | 'pr-target-label' | 'pr-target-opened' | 'pr-target-ready' | 'pr-target-milestoned' | 'issue-comment' | 'pr-target-merged' | 'merge-pushed' | 'schedule' | 'deploy-failed' | 'lane-finished' | 'release-published';
 export const TRIGGERS: Record<string, Trigger[]> = {
   'agent-implement-revise.yml': ['review', 'pr-label', 'dispatch'],
   // kanon#1649: a reply on the issue, which restarts a run that stopped on a scope-first bail.
@@ -36,8 +36,8 @@ export const TRIGGERS: Record<string, Trigger[]> = {
   'agent-lead.yml': ['dispatch'],
   'agent-merge-reconcile.yml': ['merged', 'review', 'dispatch'],
   'agent-merge.yml': ['review', 'ci-finished', 'schedule', 'dispatch'],
-  // kanon#484: a merged pull request too, which a merge through a merge queue still starts.
-  'agent-rebase.yml': ['ci-finished', 'pr-target-merged', 'schedule', 'dispatch'],
+  // kanon#1913: CI after a merge, judged by who merged; `ci-finished` stands for an opener's run.
+  'agent-rebase.yml': ['ci-finished', 'merge-pushed', 'schedule', 'dispatch'],
   // kanon#1652: a labelled draft marked ready for review, judged by whoever marked it ready.
   'agent-review.yml': ['ci-finished', 'pr-target-label', 'pr-target-opened', 'pr-target-ready', 'dispatch'],
   'agent-triage.yml': ['issue-label', 'dispatch'],
@@ -50,12 +50,18 @@ export const TRIGGERS: Record<string, Trigger[]> = {
   'agent-issue-backstop.yml': ['issue-opened', 'pr-target-milestoned', 'dispatch'],
   'agent-code-audit.yml': ['schedule', 'dispatch'],
   'agent-explore-telemetry.yml': ['schedule', 'dispatch'],
-  // The runtime-version trigger (kanon#423): a merged pull request, judged by who merged it.
-  'agent-overseer.yml': ['schedule', 'dispatch', 'pr-target-merged'],
+  // The runtime-version trigger (kanon#423, #1913): a merge that changes the caller, judged by who merged.
+  'agent-overseer.yml': ['schedule', 'dispatch', 'merge-pushed'],
   // Plan 0010 D8: a failed run of the deploy caller, judged by whoever started that run.
   'agent-deploy-diagnose.yml': ['deploy-failed'],
   // kanon#1190: a published release, judged by whoever published it.
   'agent-release-announce.yml': ['release-published', 'dispatch'],
+};
+
+/** Triggers `kanon init` no longer writes and a lane still takes, from a caller written before (kanon#1913). */
+export const DEPRECATED: Record<string, Trigger[]> = {
+  'agent-rebase.yml': ['pr-target-merged'],
+  'agent-overseer.yml': ['pr-target-merged'],
 };
 
 /** The job holding the gate step, and the step's index in it. */
@@ -234,6 +240,26 @@ if [ "\${1:-}" = "api" ] && [[ "\${2:-}" =~ /collaborators/([^/]+)/permission$ ]
   if [ -n "$expr" ]; then printf '%s' "$payload" | jq -c "$expr"; else printf '%s' "$payload"; fi
   exit 0
 fi
+# kanon#1913: who merged what a push carried. STUB_MERGES lists the push's commits, newest first,
+# each { sha, number, by } and whatever its test changes; STUB_ACTIVITY the branch's activity.
+if [ "\${LANE_GATE_WORKFLOW_RUN:-}" = "merge" ] && [ "\${1:-}" = "api" ]; then
+  case "\${2:-}" in
+    */activity\\?*)
+      printf '%s\n' "$2" >> "\${STUB_CALLS:-/dev/null}"; flake activity "\${STUB_ACTIVITY_FLAKES:-}"
+      n="$(wc -l < "$(dirname "$0")/activity.calls")"
+      if [ "$n" -le "\${STUB_ACTIVITY_LATE:-0}" ]; then printf '[]'; else printf '%s' "$STUB_ACTIVITY"; fi; exit 0 ;;
+    */commits/*/pulls)
+      sha="\${2%/pulls}"; sha="\${sha##*/}"; flake pulls "\${STUB_PULLS_FLAKES:-}"
+      n="$(wc -l < "$(dirname "$0")/pulls.calls")"
+      if [ "$n" -le "\${STUB_PULLS_LATE:-0}" ]; then printf '[]'; exit 0; fi
+      printf '%s' "$STUB_MERGES" | jq -c --arg s "$sha" '[.[] | select(.sha == $s and .number) | {number, merged_at: (if has("merged_at") then .merged_at else "2026-12-25T10:00:00Z" end), merge_commit_sha: (.merge_commit_sha // .sha), base: {ref: (.base // "main")}}]'; exit 0 ;;
+    */git/commits/*)
+      printf '%s' "$STUB_MERGES" | jq -c --arg s "\${2##*/}" --arg b "$STUB_BEFORE" '([.[].sha] + [$b]) as $all | {parents: [{sha: $all[($all | index($s)) + 1]}]}'; exit 0 ;;
+    */pulls/*)
+      flake merger "\${STUB_MERGER_FLAKES:-}"
+      printf '%s' "$STUB_MERGES" | jq -c --argjson n "\${2##*/}" '[.[] | select(.number == $n)][0] | {merged_by: (if .by then {login: .by} else null end)}'; exit 0 ;;
+  esac
+fi
 # kanon#81: the review lane's CI completion asks who applied the review label.
 if [ "\${1:-}" = "api" ] && [[ "$*" == *"/commits/"*"/pulls"* ]]; then
   printf '%s\n' "$*" >> "\${STUB_CALLS:-/dev/null}"
@@ -267,6 +293,11 @@ exit 3
 
 export type Actor = { login: string; association?: string };
 export const CI_SHA = 'c'.repeat(40);
+/** The commit the default branch was at before the push that left it at `CI_SHA`. */
+export const BEFORE_SHA = 'b'.repeat(40);
+/** The branch's activity, with one push to `CI_SHA`, of `type` (kanon#1913). */
+export const activityOf = (type = 'merge_queue_merge', over: object = {}) =>
+  JSON.stringify([{ activity_type: type, before: BEFORE_SHA, after: CI_SHA, ...over }]);
 /** The open PR whose head CI ran on, carrying `labels`, as `commits/<sha>/pulls` answers. */
 export const pullsWith = (labels: string[], state = 'open') =>
   JSON.stringify([{ number: 7, state, head: { sha: CI_SHA }, labels: labels.map((name) => ({ name })) }]);
@@ -294,6 +325,12 @@ export const eventFor = (trigger: Trigger, actor: Actor): { name: string; payloa
       return { name: 'workflow_dispatch', payload: {}, env: { GITHUB_ACTOR: 'someone-else', GITHUB_TRIGGERING_ACTOR: actor.login } };
     case 'ci-finished':
       return { name: 'workflow_run', payload: { action: 'completed', workflow_run: { head_sha: CI_SHA, triggering_actor: user, actor: { login: 'someone-else' } }, sender: { login: 'someone-else' } }, env: {} };
+    // A workflow a push to the default branch started, on a lane judged by who merged (kanon#1913):
+    // the pusher is the merge queue, and `runGate` names the actor as who merged.
+    case 'merge-pushed': {
+      const queue = { login: 'github-merge-queue[bot]' };
+      return { name: 'workflow_run', payload: { action: 'completed', workflow_run: { event: 'push', head_branch: 'main', conclusion: 'success', head_sha: CI_SHA, triggering_actor: queue, actor: queue }, sender: queue }, env: {} };
+    }
     // A lane's run finishing, which re-asks the reconciler or the sweep (kanon#813): judged by who started it.
     case 'lane-finished':
       return { name: 'workflow_run', payload: { action: 'completed', workflow_run: { conclusion: 'success', head_sha: CI_SHA, triggering_actor: user, actor: { login: 'someone-else' } }, sender: { login: 'someone-else' } }, env: {} };
@@ -350,6 +387,9 @@ export const runGate = (file: string, trigger: Trigger, actor: Actor, extra: Rec
       // (kanon#81), so the generic cases have the actor apply it.
       STUB_PULLS: pullsWith(['review:please']),
       STUB_EVENTS: eventsOf([actor.login, 'review:please']),
+      STUB_ACTIVITY: activityOf(),
+      STUB_BEFORE: BEFORE_SHA,
+      STUB_MERGES: JSON.stringify([{ sha: CI_SHA, number: 7, by: actor.login }]),
       ...extra,
     },
   });
@@ -359,7 +399,7 @@ export const runGate = (file: string, trigger: Trigger, actor: Actor, extra: Rec
 export const MEMBER: Actor = { login: 'a-member', association: 'COLLABORATOR' };
 export const STRANGER: Actor = { login: 'a-stranger', association: 'NONE' };
 
-export const CASES = LANES.flatMap((file) => (TRIGGERS[file] ?? []).map((trigger) => [file, trigger] as const));
+export const CASES = LANES.flatMap((file) => [...(TRIGGERS[file] ?? []), ...(DEPRECATED[file] ?? [])].map((trigger) => [file, trigger] as const));
 
 /**
  * kanon#69: a lane run from a branch other than the default (a stacked pull request's base on

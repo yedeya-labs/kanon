@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { callerFile, TRIGGERS } from '../../cli/callers.mjs';
+import { callerFile, OVERSEER_TRIGGER_NAME, OVERSEER_TRIGGER_PATH, overseerTriggerFile, TRIGGERS } from '../../cli/callers.mjs';
 import { appIdentities, appsArgs, callsRelease, LANE_CHECK, lineDiff, registerRolesOf, RELEASES_QUESTION, RULESET_NAME, rulesetGaps, withOverseerBullet, workflowName } from '../../cli/init.mjs';
 import { SPAWNS } from './helpers/spawns.js';
 import { KEYS_HELP } from '../../cli/apps.mjs';
@@ -25,20 +25,20 @@ describe("kanon init and a caller at the path the adoption record declares (#451
   const record = (bullets: string) => `# Adoption record\n\n## Choices\n\n${bullets}`;
   const waiver = (path: string) => `- **Waived doctor finding:** \`caller.misplaced\` on \`${path}\` (the lane itself holds its name)\n`;
   const RELEASE = `v${JSON.parse(read(ROOT, 'package.json')).version}`;
-  const at = (lane: string, path: string, release = RELEASE) => callerFile(lane, REQ.lanes[lane]!, { release, ciName: 'CI', defaultBranch: 'main', path });
+  const at = (lane: string, release = RELEASE) => callerFile(lane, REQ.lanes[lane]!, { release, ciName: 'CI', defaultBranch: 'main' });
   const fileOf = (d: Doc, path: string) => d.files.find((f) => f.path === path);
 
   it('compares the caller at the waived path, not the lane at the default one, and counts the lane as installed', async () => {
     const dir = checkout({
       '.github/workflows/agent-rebase.yml': LANE,
-      '.github/workflows/rebase.yml': at('agent-rebase', '.github/workflows/rebase.yml', 'v1.0.0'),
+      '.github/workflows/rebase.yml': at('agent-rebase', 'v1.0.0'),
       'docs/qa/adoption.md': record(waiver('.github/workflows/rebase.yml')),
     });
     const d = parse(await run(dir, fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,rebase']));
     expect(fileOf(d, '.github/workflows/agent-rebase.yml')).toBeUndefined();
     const caller = fileOf(d, '.github/workflows/rebase.yml')!;
     expect(caller.status).toBe('differs');
-    expect(caller.content).toBe(at('agent-rebase', '.github/workflows/rebase.yml'));
+    expect(caller.content).toBe(at('agent-rebase'));
     expect(caller.diff).toContain(`+     uses: yedeya-labs/kanon/.github/workflows/agent-rebase.yml@${RELEASE}`);
     expect(d.inspection.installedLanes).toContain('agent-rebase');
   });
@@ -48,23 +48,24 @@ describe("kanon init and a caller at the path the adoption record declares (#451
     const d = parse(await run(dir, fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,rebase']));
     // Without a waiver the default path is offered, and its text is there to write elsewhere.
     const offered = fileOf(d, '.github/workflows/agent-rebase.yml')!;
-    expect(offered).toMatchObject({ status: 'differs', content: at('agent-rebase', '.github/workflows/agent-rebase.yml') });
+    expect(offered).toMatchObject({ status: 'differs', content: at('agent-rebase') });
     expect(fileOf(d, 'docs/qa/stack.md')).toMatchObject({ status: 'kept', content: null });
     // A caller already as init writes it.
-    const same = checkout({ '.github/workflows/agent-review.yml': at('agent-review', '.github/workflows/agent-review.yml') });
+    const same = checkout({ '.github/workflows/agent-review.yml': at('agent-review') });
     const s = parse(await run(same, fakeGitHub(), ['--json', '--dry-run', '--no-apps']));
-    expect(fileOf(s, '.github/workflows/agent-review.yml')).toMatchObject({ status: 'same', content: at('agent-review', '.github/workflows/agent-review.yml') });
+    expect(fileOf(s, '.github/workflows/agent-review.yml')).toMatchObject({ status: 'same', content: at('agent-review') });
   });
 
   it('writes the caller at the waived path, the runtime-version trigger naming that path', async () => {
     const dir = checkout({
       '.github/workflows/agent-overseer.yml': LANE,
-      '.github/workflows/overseer.yml': at('agent-overseer', '.github/workflows/overseer.yml', 'v1.0.0'),
+      '.github/workflows/overseer.yml': at('agent-overseer', 'v1.0.0'),
       'docs/qa/adoption.md': record(waiver('.github/workflows/overseer.yml')),
     });
     const d = parse(await run(dir, fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,overseer']));
     const caller = fileOf(d, '.github/workflows/overseer.yml')!;
-    expect(caller.content).toContain('    paths:\n      - .github/workflows/overseer.yml\n');
+    expect(caller.content).toContain('  workflow_run:\n    workflows: [Overseer trigger]\n');
+    expect(fileOf(d, '.github/workflows/overseer-trigger.yml')).toMatchObject({ status: 'new', content: expect.stringContaining('    paths:\n      - .github/workflows/overseer.yml\n') });
     expect(caller.content).not.toContain('agent-overseer.yml\n');
   });
 
@@ -72,7 +73,7 @@ describe("kanon init and a caller at the path the adoption record declares (#451
     // The waived file calls another lane: the waiver is that lane's.
     const other = checkout({
       '.github/workflows/agent-rebase.yml': LANE,
-      '.github/workflows/rebase.yml': at('agent-review', '.github/workflows/rebase.yml'),
+      '.github/workflows/rebase.yml': at('agent-review'),
       'docs/qa/adoption.md': record(waiver('.github/workflows/rebase.yml')),
     });
     const o = parse(await run(other, fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,rebase']));
@@ -83,8 +84,8 @@ describe("kanon init and a caller at the path the adoption record declares (#451
     expect(fileOf(parse(await run(missing, fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,rebase'])), '.github/workflows/agent-rebase.yml')).toBeDefined();
     // The default path is the lane's caller already: a second caller elsewhere doesn't move it.
     const both = checkout({
-      '.github/workflows/agent-rebase.yml': at('agent-rebase', '.github/workflows/agent-rebase.yml'),
-      '.github/workflows/rebase.yml': at('agent-rebase', '.github/workflows/rebase.yml'),
+      '.github/workflows/agent-rebase.yml': at('agent-rebase'),
+      '.github/workflows/rebase.yml': at('agent-rebase'),
       'docs/qa/adoption.md': record(waiver('.github/workflows/rebase.yml')),
     });
     const b = parse(await run(both, fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,rebase']));
@@ -93,7 +94,7 @@ describe("kanon init and a caller at the path the adoption record declares (#451
   });
 
   it('honours only a waiver of caller.misplaced, under ## Choices', async () => {
-    const files = (record: string) => ({ '.github/workflows/agent-rebase.yml': LANE, '.github/workflows/rebase.yml': at('agent-rebase', '.github/workflows/rebase.yml'), 'docs/qa/adoption.md': record });
+    const files = (record: string) => ({ '.github/workflows/agent-rebase.yml': LANE, '.github/workflows/rebase.yml': at('agent-rebase'), 'docs/qa/adoption.md': record });
     const paths = async (text: string) => parse(await run(checkout(files(text)), fakeGitHub(), ['--json', '--dry-run', '--no-apps', '--lanes', 'review,rebase'])).files.map((f) => String(f.path)).filter((p) => /rebase/.test(p));
     expect(await paths(record(waiver('.github/workflows/rebase.yml')))).toEqual(['.github/workflows/rebase.yml']);
     expect(await paths(record(waiver('.github/workflows/rebase.yml').replace('caller.misplaced', 'caller.name')))).toEqual(['.github/workflows/agent-rebase.yml']);
@@ -351,7 +352,7 @@ describe('the callers kanon init writes', () => {
     ...(t.review ? ['pull_request_review:submitted'] : []),
     ...(t.pr ? [`pull_request:${[...t.pr].sort().join(',')}`] : []),
     ...(t.prTarget ? [`pull_request_target:${[...t.prTarget].sort().join(',')}`] : []),
-    ...(t.pinMoved || t.merged ? ['pull_request_target:closed'] : []),
+    ...(t.pinMoved ? ['workflow_run:completed', 'workflow_run:branches'] : []),
     ...(t.issues ? [`issues:${[...t.issues].sort().join(',')}`] : []),
     ...(t.comments ? [`issue_comment:${[...t.comments].sort().join(',')}`] : []),
     ...(t.release ? ['release:published'] : []),
@@ -381,26 +382,56 @@ describe('the callers kanon init writes', () => {
     expect((doc.on as Record<string, { types: string[] }>).pull_request_target?.types).toEqual(['opened', 'labeled', 'ready_for_review']);
   });
 
-  it("writes the Overseer's runtime-version trigger on its own file, on the default branch (kanon#423)", () => {
+  // kanon#1913: a push that changes the caller starts a workflow of its own, which holds nothing, and
+  // the caller follows it: claude-code-action refuses `push`, and GitHub blocks `pull_request_target`.
+  it("writes the Overseer's runtime-version trigger as a workflow_run of the trigger workflow, and no other lane's (kanon#423, #1913)", () => {
     const text = callerFile('agent-overseer', REQ.lanes['agent-overseer']!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' });
-    expect(text).toContain('  pull_request_target:\n    types: [closed]\n    branches: [trunk]\n    paths:\n      - .github/workflows/agent-overseer.yml\n');
-    // No other lane's caller gets it.
+    const on = (parseYaml(text) as { on: Record<string, unknown> }).on;
+    expect(on.workflow_run).toEqual({ workflows: [OVERSEER_TRIGGER_NAME], types: ['completed'], branches: ['trunk'] });
+    expect(Object.keys(on).sort()).toEqual(['schedule', 'workflow_dispatch', 'workflow_run']);
     for (const lane of Object.keys(REQ.lanes).filter((l) => l !== 'agent-overseer')) {
-      expect(callerFile(lane, REQ.lanes[lane]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' }), lane).not.toContain('types: [closed]\n    branches: [trunk]\n    paths:');
+      expect(callerFile(lane, REQ.lanes[lane]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' }), lane).not.toContain(OVERSEER_TRIGGER_NAME);
     }
   });
 
-  // #484: through a merge queue the CI run on a merge is the queue's, which the gate turns away,
-  // so the rebase lane's caller also starts it on the merged pull request, on the default branch.
-  it("writes the rebase lane's merged-pull-request trigger on the default branch, any file, and no other lane's (kanon#484)", () => {
-    const text = callerFile('agent-rebase', REQ.lanes['agent-rebase']!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' });
-    const on = (parseYaml(text) as { on: Record<string, unknown> }).on;
-    expect(on.pull_request_target).toEqual({ types: ['closed'], branches: ['trunk'] });
-    expect(Object.keys(on)).toEqual(['workflow_run', 'pull_request_target', 'schedule', 'workflow_dispatch']);
-    const merged = Object.entries(TRIGGERS).filter(([, t]) => t.merged).map(([l]) => l);
-    expect(merged).toEqual(['agent-rebase']);
-    for (const lane of Object.keys(REQ.lanes).filter((l) => !merged.includes(l) && l !== 'agent-overseer')) {
-      expect(callerFile(lane, REQ.lanes[lane]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' }), lane).not.toContain('types: [closed]\n    branches:');
+  it('writes a trigger workflow that holds no permission or secret, takes no action, and only echoes', () => {
+    const text = overseerTriggerFile('trunk', '.github/workflows/agent-overseer.yml');
+    const doc = parseYaml(text) as { name: string; on: unknown; permissions: unknown; jobs: Record<string, { steps: object[]; permissions?: unknown }> };
+    expect(doc.name).toBe(OVERSEER_TRIGGER_NAME);
+    expect(doc.on).toEqual({ push: { branches: ['trunk'], paths: ['.github/workflows/agent-overseer.yml'] } });
+    expect(doc.permissions).toEqual({});
+    const jobs = Object.values(doc.jobs);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).not.toHaveProperty('permissions');
+    expect(jobs[0]!.steps).toEqual([{ run: expect.stringMatching(/^echo "[^$`]*"$/) }]);
+    expect(text).not.toContain('${{');
+  });
+
+  it("is what Kanon's own trigger workflow is, for its own caller", () => {
+    expect(readFileSync(join(ROOT, OVERSEER_TRIGGER_PATH), 'utf8')).toBe(overseerTriggerFile('main', '.github/workflows/overseer.yml'));
+  });
+
+  // GitHub stops a chain of `workflow_run` workflows at three levels after the first.
+  it('starts no lane more than three workflow_run levels deep', () => {
+    const docs = Object.keys(REQ.lanes).filter((l) => TRIGGERS[l]).map((l) => parseYaml(callerFile(l, REQ.lanes[l]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'main' })) as { name: string; on: { workflow_run?: { workflows: string[] } } });
+    const follows = new Map(docs.map((d) => [d.name, d.on.workflow_run?.workflows ?? []]));
+    const depth = (name: string, path: string[] = []): number => {
+      if (path.includes(name)) throw new Error(`a loop: ${[...path, name].join(' → ')}`);
+      return Math.max(0, ...(follows.get(name) ?? []).map((n) => 1 + depth(n, [...path, name])));
+    };
+    for (const name of follows.keys()) expect(depth(name), name).toBeLessThanOrEqual(3);
+    const overseer = docs.find((d) => d.on.workflow_run?.workflows.includes(OVERSEER_TRIGGER_NAME))!.name;
+    expect(depth(overseer)).toBe(1);
+    expect([...follows.values()].flat()).not.toContain(overseer);
+  });
+
+  // #1913: the gate judges who merged, so CI after a merge starts the lane, through a queue too.
+  it("starts the rebase lane on workflow_run, the schedule and a dispatch alone, and writes no lane pull_request_target closed (kanon#1913)", () => {
+    const on = (parseYaml(callerFile('agent-rebase', REQ.lanes['agent-rebase']!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' })) as { on: Record<string, unknown> }).on;
+    expect(Object.keys(on)).toEqual(['workflow_run', 'schedule', 'workflow_dispatch']);
+    for (const lane of Object.keys(REQ.lanes).filter((l) => TRIGGERS[l])) {
+      const target = (parseYaml(callerFile(lane, REQ.lanes[lane]!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' })) as { on: Record<string, { types?: string[] } | null> }).on.pull_request_target;
+      expect(target?.types ?? [], lane).not.toContain('closed');
     }
   });
 
@@ -430,12 +461,12 @@ describe('the callers kanon init writes', () => {
     // No other caller re-asks: a `workflow_run` elsewhere is a CI's or the deploy caller's.
     for (const lane of Object.keys(REQ.lanes).filter((l) => !(l in want))) {
       const t = TRIGGERS[lane]!;
-      if (!t.ci && !t.deployRun) expect(on(lane), lane).not.toHaveProperty('workflow_run');
+      if (!t.ci && !t.deployRun && !t.pinMoved) expect(on(lane), lane).not.toHaveProperty('workflow_run');
     }
   });
 
   it('refuses a template that would write workflow_run twice', () => {
-    for (const extra of [{ ci: 'any' as const }, { deployRun: true }]) {
+    for (const extra of [{ ci: 'any' as const }, { deployRun: true }, { pinMoved: true }]) {
       const t = TRIGGERS['agent-dispatch-sweep']!;
       TRIGGERS['agent-dispatch-sweep'] = { ...t, ...extra };
       try {
@@ -443,16 +474,6 @@ describe('the callers kanon init writes', () => {
       } finally {
         TRIGGERS['agent-dispatch-sweep'] = t;
       }
-    }
-  });
-
-  it('refuses a template that would write pull_request_target twice', () => {
-    const t = TRIGGERS['agent-rebase']!;
-    TRIGGERS['agent-rebase'] = { ...t, pinMoved: true };
-    try {
-      expect(() => callerFile('agent-rebase', REQ.lanes['agent-rebase']!, { release: 'v1.2.3', ciName: 'CI', defaultBranch: 'trunk' })).toThrow(/pull_request_target` twice/);
-    } finally {
-      TRIGGERS['agent-rebase'] = t;
     }
   });
 

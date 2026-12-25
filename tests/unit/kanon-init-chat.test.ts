@@ -322,7 +322,7 @@ describe('kanon init and the chat channel (plan 0011 N11)', () => {
 
   // Decision 17: no lane takes DIGEST_WEBHOOK, and GitHub refuses a caller that still maps it.
   it("rewrites the secrets: of a digest's caller at this release that maps DIGEST_WEBHOOK, and says what to do with one at another", async () => {
-    const caller = (release: string) => callerFile('agent-project-digest', REQ.lanes['agent-project-digest']!, { release, ciName: 'CI', defaultBranch: 'main', path: PROJECT });
+    const caller = (release: string) => callerFile('agent-project-digest', REQ.lanes['agent-project-digest']!, { release, ciName: 'CI', defaultBranch: 'main' });
     const legacy = (release: string) => caller(release).replace('KANON_CHAT_PROJECT_DIGEST: ${{ secrets.KANON_CHAT_PROJECT_DIGEST }}', 'DIGEST_WEBHOOK: ${{ secrets.DIGEST_WEBHOOK }}');
     expect(legacy(PINNED)).toContain('DIGEST_WEBHOOK');
     const here = await initWith(['--feature', 'full', '--dry-run'], { [PROJECT]: legacy(PINNED) });

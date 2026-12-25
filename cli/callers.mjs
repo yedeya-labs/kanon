@@ -101,15 +101,11 @@ export const anonymousTag = (git, tag) => {
  * `workflow_dispatch` inputs, each the lane's own input passed through by name, `true` when a
  * dispatch must give it. `ci` adds a `workflow_run` of the adopter's CI (`'default'` limits it to
  * the default branch); `schedule` is the cron the caller suggests, which the adopter may change.
- * `pinMoved` adds the Overseer's runtime-version trigger (kanon#423): a `pull_request_target`
- * that closed a pull request on the default branch which changed this caller file, the one place
- * the adopter's agent runtime moves (it is pinned per Kanon release). The lane audits on it only
- * when the runtime changed and the adoption record turns the capability watch on (kanon#477), so
- * it costs a short gate job on any other Kanon upgrade. `merged` adds
- * a `pull_request_target` that closed a pull request on the default branch, any file (kanon#484):
- * through a merge queue the CI run on a merge is the queue's, which the gate turns away, and this
- * fires after the queue merges, judged by the member who queued it. The lane acts on it only as a
- * merge, and reads nothing of the pull request. `deployRun` (plan 0010 D8) is a `workflow_run` of
+ * `pinMoved` adds the Overseer's runtime-version trigger (kanon#423, #1913): a `workflow_run` of
+ * `overseerTriggerFile`'s workflow, which runs on a push to the default branch that changed this
+ * caller file, the one place the adopter's agent runtime moves (it is pinned per Kanon release).
+ * The lane audits on it only when the runtime changed and the adoption record turns the capability
+ * watch on (kanon#477), so it costs two short jobs on any other Kanon upgrade. `deployRun` (plan 0010 D8) is a `workflow_run` of
  * the deploy lane's caller, by its name, `DEPLOY_CALLER_NAME`, on every conclusion: the lane acts
  * on a failure only. Such a caller has no `workflow_dispatch`, since the lane reads the failed run
  * from the event and a dispatch carries none. `reask` (kanon#813, #833) is a `workflow_run` of the
@@ -124,7 +120,7 @@ export const anonymousTag = (git, tag) => {
  * `openers` (kanon#1427) adds the callers of the lanes it lists, named as `reask` names them, to the
  * `ci` trigger's `workflow_run`: a pull request one of them opens may already conflict, and the merges
  * that made it conflict started the lane before it existed. The lane admits no run that skipped.
- * @type {Record<string, { name: string, job: string, dispatch: Record<string, boolean>, issues?: string[], comments?: string[], pr?: string[], prTarget?: string[], review?: boolean, ci?: 'any' | 'default', openers?: string[], merged?: boolean, schedule?: string, pinMoved?: boolean, deployRun?: boolean, reask?: string[], release?: boolean }>}
+ * @type {Record<string, { name: string, job: string, dispatch: Record<string, boolean>, issues?: string[], comments?: string[], pr?: string[], prTarget?: string[], review?: boolean, ci?: 'any' | 'default', openers?: string[], schedule?: string, pinMoved?: boolean, deployRun?: boolean, reask?: string[], release?: boolean }>}
  */
 export const TRIGGERS = {
   'agent-triage': { name: 'Triage (Implementer)', job: 'triage', issues: ['labeled'], dispatch: { issue_number: true } },
@@ -136,7 +132,7 @@ export const TRIGGERS = {
   'agent-verify-acs': { name: 'Verify acceptance criteria (Explorer)', job: 'verify', issues: ['labeled'], dispatch: { project: false, ref: false } },
   'agent-lead': { name: 'Lead (Lead) — brief', job: 'brief', dispatch: { mandate: true, context: true } },
   'agent-lead-split': { name: 'Lead (Lead) — split', job: 'split', issues: ['labeled'], dispatch: { issue: true } },
-  'agent-rebase': { name: 'Rebase (Implementer)', job: 'rebase', ci: 'default', openers: ['agent-implement', 'agent-triage'], merged: true, schedule: '17 5 * * *', dispatch: { pr_number: false } },
+  'agent-rebase': { name: 'Rebase (Implementer)', job: 'rebase', ci: 'default', openers: ['agent-implement', 'agent-triage'], schedule: '17 5 * * *', dispatch: { pr_number: false } },
   'agent-lead-reconcile': { name: 'Lead (Lead) — reconcile', job: 'reconcile', pr: ['closed'], issues: ['closed'], schedule: '7 * * * *', dispatch: { project: false, apply: false },
     reask: ['agent-review', 'agent-implement-revise', 'agent-lead-revise', 'agent-implement'] },
   'agent-merge': { name: 'Merge (Merger)', job: 'merge', review: true, ci: 'default', schedule: '37 * * * *', dispatch: { pr_number: false, apply: false } },
@@ -154,6 +150,27 @@ export const TRIGGERS = {
 
 /** The deploy lane's caller's `name:`, which `kanon init` writes and the diagnose lane's caller follows by it. */
 export const DEPLOY_CALLER_NAME = 'Deploy';
+
+/** The workflow that starts the Overseer's runtime-version trigger, and its `name:` (kanon#1913). */
+export const OVERSEER_TRIGGER_PATH = '.github/workflows/overseer-trigger.yml';
+export const OVERSEER_TRIGGER_NAME = 'Overseer trigger';
+
+/**
+ * The workflow a push to the default branch that changes the Overseer's caller starts, and whose
+ * finished run starts the lane (kanon#1913). A `push` can't start the lane itself: claude-code-action
+ * refuses that event. It holds no permission and no secret, checks out nothing, and hands the lane
+ * nothing: the lane's gate reads from GitHub who merged.
+ * @param {string} defaultBranch @param {string} caller the Overseer's caller, by its path
+ */
+export const overseerTriggerFile = (defaultBranch, caller) => `${[
+  "# Starts the Overseer's caller when a merge changes it, such as one that moves its Kanon pin",
+  '# (docs/lanes.md, "The Overseer"). It does nothing but run: the caller follows its completion, by',
+  '# the name below.',
+  `name: ${yamlScalar(OVERSEER_TRIGGER_NAME)}`, '',
+  'on:', '  push:', `    branches: [${yamlScalar(defaultBranch)}]`, '    paths:', `      - ${caller}`, '',
+  'permissions: {}', '',
+  'jobs:', '  caller-changed:', '    runs-on: ubuntu-latest', '    timeout-minutes: 5', '    steps:', "      - run: echo \"The Overseer's caller changed.\"",
+].join('\n')}\n`;
 
 /**
  * The Claude credential each answer of `kanon init --claude-auth` maps (plan 0009 §9, §10): the
@@ -191,17 +208,15 @@ const y = yamlScalar;
  * names the lane at `release`. Of a model lane's Claude pair it maps the one `claudeAuth` names
  * (plan 0009 §10), the subscription's token unless it says the API key.
  * @param {string} lane the lane's file name without `.yml` @param {Lane} spec
- * @param {{ release: string, ciName: string, defaultBranch: string, path?: string, claudeAuth?: 'subscription' | 'api-key', names?: Map<string, string> }} o `path`: where
- *   the caller lives, when not at its lane's file name (#451); a trigger on the file itself names it.
+ * @param {{ release: string, ciName: string, defaultBranch: string, claudeAuth?: 'subscription' | 'api-key', names?: Map<string, string> }} o
  *   `names`: the `name:` of each lane's caller the repository already has, by lane, which the
  *   re-ask names in place of the template's (#1023): a covered caller named otherwise is never
  *   matched by the template's name, and its re-ask would never fire
  */
-export const callerFile = (lane, spec, { release, ciName, defaultBranch, path = `.github/workflows/${lane}.yml`, claudeAuth = 'subscription', names = new Map() }) => {
+export const callerFile = (lane, spec, { release, ciName, defaultBranch, claudeAuth = 'subscription', names = new Map() }) => {
   const t = TRIGGERS[lane];
   if (!t) throw new Error(`no caller template for the lane ${lane}: add its triggers to TRIGGERS in cli/callers.mjs`);
-  if ((t.prTarget || t.pinMoved) && t.merged) throw new Error(`the caller template of ${lane} writes \`pull_request_target\` twice`);
-  if ([t.ci, t.deployRun, t.reask].filter(Boolean).length > 1) throw new Error(`the caller template of ${lane} writes \`workflow_run\` twice`);
+  if ([t.ci, t.deployRun, t.reask, t.pinMoved].filter(Boolean).length > 1) throw new Error(`the caller template of ${lane} writes \`workflow_run\` twice`);
   const out = [`# The caller of Kanon's ${lane} lane, written by \`kanon init\` (docs/lanes.md). The triggers are yours;`, '# the rest is the lane\'s, and `lane-check` holds this file to it.'];
   out.push(`name: ${y(spec.callerName ?? t.name)}`, '');
   if (spec.callerRunNameEndsWith) out.push(`run-name: ${t.name.split(' ')[0]} ${spec.callerRunNameEndsWith}`, '');
@@ -220,11 +235,6 @@ export const callerFile = (lane, spec, { release, ciName, defaultBranch, path = 
   if (t.deployRun) {
     out.push("  # A run of the deploy lane's caller, by its name. The lane diagnoses a failed one only.",
       '  workflow_run:', `    workflows: [${y(DEPLOY_CALLER_NAME)}]`, '    types: [completed]');
-  }
-  if (t.merged) {
-    out.push('  # A merged pull request: through a merge queue, the CI run on a merge is the queue\'s, which',
-      '  # the lane\'s gate turns away. The lane reads nothing of the pull request (docs/lanes.md).',
-      '  pull_request_target:', '    types: [closed]', `    branches: [${y(defaultBranch)}]`);
   }
   if (t.review) out.push('  pull_request_review:', '    types: [submitted]');
   if (t.pr) out.push('  pull_request:', `    types: [${t.pr.join(', ')}]`);
@@ -257,10 +267,11 @@ export const callerFile = (lane, spec, { release, ciName, defaultBranch, path = 
     }
   }
   if (t.pinMoved) {
-    out.push('  # The runtime-version trigger: a merged pull request that moves this file\'s Kanon pin. It audits',
+    out.push(`  # The runtime-version trigger: a run of ${OVERSEER_TRIGGER_PATH}, which a merged`,
+      '  # pull request that moves this file\'s Kanon pin starts. It audits',
       '  # only where docs/qa/adoption.md turns the capability watch on, under ## Choices:',
       '  # `- **Capability watch:** `on``. Off, Kanon\'s default, it runs a short gate job and skips (kanon#477).',
-      '  pull_request_target:', '    types: [closed]', `    branches: [${y(defaultBranch)}]`, '    paths:', `      - ${path}`);
+      '  workflow_run:', `    workflows: [${y(OVERSEER_TRIGGER_NAME)}]`, '    types: [completed]', `    branches: [${y(defaultBranch)}]`);
   }
   out.push('', 'permissions:');
   for (const [k, v] of Object.entries(spec.grant)) out.push(`  ${k}: ${v}`);
