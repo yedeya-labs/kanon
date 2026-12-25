@@ -150,6 +150,7 @@ export const TRIGGERS = {
   'agent-overseer': { name: 'Overseer (Overseer)', job: 'oversee', schedule: '0 6 * * 1', dispatch: {}, pinMoved: true },
   'agent-deploy-diagnose': { name: 'Deploy diagnose (Explorer)', job: 'diagnose', deployRun: true, dispatch: {} },
   'agent-release-announce': { name: 'Release announcement', job: 'announce', release: true, dispatch: { tag: true, dry_run: false } },
+  'agent-upgrade': { name: 'Upgrade (Lead)', job: 'upgrade', schedule: '50 4 * * *', dispatch: { apply: false } },
 };
 
 /** The deploy lane's caller's `name:`, which `kanon init` writes and the diagnose lane's caller follows by it. */

@@ -237,6 +237,20 @@
       "minutes": "At Kanon's pace, about 3.7 runner-minutes a day: a short run daily and on each run that re-asks it, with no model.",
       "recommend": ["agent-implement", "agent-triage"],
       "when": "With implement or triage, so a label whose event never arrived still starts its run."
+    },
+    "agent-upgrade": {
+      "name": "Kanon upgrade",
+      "group": "sweeps",
+      "does": "Once a day, where the adoption record opts in to `Kanon upgrades`, files one `Upgrade Kanon to <target>` issue for the Implementer when a later Kanon release is out, on Development Automation and labelled `agent:implement`. It keeps at most one open: it retargets it to a newer release, or notes the newer release once on one a pull request already closes. A release whose issue you close as not planned stays skipped until a newer one.",
+      "needs": [
+        "the `Kanon upgrades` choice in the adoption record (`stable` or `candidates`); without it the lane files nothing",
+        "a `Development Automation` milestone"
+      ],
+      "cost": "No model; a short job daily. The Implementer run each upgrade issue starts is the implement lane's.",
+      "minutes": "Not measured: Kanon doesn't call the lane; it runs a short job once a day.",
+      "recommend": [],
+      "requires": ["agent-implement"],
+      "when": "With implement, when you want each new Kanon release carried to this repository as an Implementer pull request that a person merges."
     }
   },
   "deploy": {
@@ -298,7 +312,8 @@
       "leftOut": {
         "agent-explore-telemetry": "It needs a registration that sets `aggregate_invoker`, which only Kanon's operator sets after the collector's first run registers the repository (docs/telemetry.md), so nothing done at install makes it work.",
         "agent-deploy-diagnose": "It diagnoses the deploy lane's failed runs, and the deploy lane is in no feature: it runs only where the adoption record declares environments, so you ask for this lane beside it.",
-        "agent-release-announce": "It announces GitHub releases, which not every repository publishes, and nothing at install says whether this one will: you ask for it under Customise, or by name with `--lanes`."
+        "agent-release-announce": "It announces GitHub releases, which not every repository publishes, and nothing at install says whether this one will: you ask for it under Customise, or by name with `--lanes`.",
+        "agent-upgrade": "It has an agent rewrite the workflows that judge every later pull request, so a repository asks for it, and nothing turns it on for one that didn't: you ask for it under Customise, or by name with `--lanes`, and opt in with the `Kanon upgrades` choice."
       },
       "apps": ["author", "judge"],
       "steps": [

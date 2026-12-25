@@ -56,6 +56,8 @@ export const TRIGGERS: Record<string, Trigger[]> = {
   'agent-deploy-diagnose.yml': ['deploy-failed'],
   // kanon#1190: a published release, judged by whoever published it.
   'agent-release-announce.yml': ['release-published', 'dispatch'],
+  // Project #1718's brief, Issue B: no Dependabot event (decision 6).
+  'agent-upgrade.yml': ['schedule', 'dispatch'],
 };
 
 /** The job holding the gate step, and the step's index in it. */

@@ -44,6 +44,7 @@ The "Its short and skipped runs" column is held to the lanes' jobs by [`tests/un
 | `agent-merge` | A review submitted; CI finishing on the default branch; an hourly schedule; a dispatch | None: it runs no model, so every run is short | Reviews, merges and hours |
 | `agent-rebase` | CI finishing on the default branch; a run of a lane that opens pull requests finishing; a pull request merged; a daily schedule; a dispatch | A check that finds no agent pull request in conflict | Merges, and conflicts on agent pull requests |
 | `agent-dispatch-sweep` | A daily schedule; a run of a lane it recovers completing; a dispatch | None: it runs no model, so every run is short | Days, and the implement and triage runs that re-ask it ([Schedules are best effort](lanes.md#schedules-are-best-effort)) |
+| `agent-upgrade` | A daily schedule; a dispatch | None: it runs no model, so every run is short | Days; the Implementer run each upgrade issue starts is the implement lane's |
 
 ## Kanon's own runs
 
@@ -79,6 +80,7 @@ Measured on `yedeya-labs/kanon` over the 7 days from 2026-10-14 08:43 to 2026-10
 | `agent-merge` | `merge.yml` | 7 | 79 | 95% | 0.6 | 2 | 58 |
 | `agent-rebase` | `rebase.yml` | 7 | 49 | 93% | 0.9 | 2 | 54 |
 | `agent-dispatch-sweep` | `dispatch-sweep.yml` | 7 | 7.7 | 100% | 0.5 | — | 3.7 |
+| `agent-upgrade` | none | — | — | — | — | — | not measured |
 
 Together, the 18 lanes measured used about 939 runner-minutes a day.
 

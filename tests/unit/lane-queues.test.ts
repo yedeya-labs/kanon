@@ -70,6 +70,7 @@ const ONLY_RUNS: Record<string, string> = {
   'agent-explore-telemetry.yml': 'a schedule and a dispatch',
   'agent-project-digest.yml': 'a schedule and a dispatch',
   'agent-weekly-digest.yml': 'a schedule and a dispatch',
+  'agent-upgrade.yml': 'a schedule and a dispatch',
   'telemetry-collect.yml': 'a schedule and a dispatch, from Kanon\'s telemetry caller',
   'lane-concurrency-probe.yml': 'the lane concurrency smoke, which only measures the group',
 };

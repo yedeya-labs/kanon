@@ -20,7 +20,7 @@
 # on `qa:needs-split` or a dispatch, and the rebase lane only on a CI completion, its
 # schedule or a dispatch. The Merger starts only on a review, a CI completion, its schedule
 # or a dispatch, and the reconciler only on its schedule, a closed issue or pull request, or a
-# dispatch. The two digests, the dispatch sweep, the code audit and the Overseer start only on
+# dispatch. The two digests, the dispatch sweep, the upgrade lane, the code audit and the Overseer start only on
 # their schedule or a dispatch, and so do the Explorer's sweep and its telemetry mode. The deploy
 # diagnosis starts only on a failed run of the deploy caller (plan 0010 D8). The jobs that would
 # mint and run are skipped. The model
@@ -359,9 +359,21 @@ jobs:
       # Its kind's secret, which the lane hands its notify job alone.
       KANON_CHAT_RELEASE: ${{ secrets.KANON_SMOKE_UNSET }}
 
+  upgrade:
+    # The upgrade lane (project #1718's brief, Issue B): no model, and no store. Its one job
+    # mints the Lead's token on its schedule or a dispatch, so a pull request skips it.
+    permissions:
+      contents: read
+    uses: $/.github/workflows/agent-upgrade.yml
+    with:
+      smoke: agent-lanes-smoke
+    secrets:
+      AUTHOR_APP_ID: ${{ secrets.KANON_SMOKE_UNSET }}
+      AUTHOR_APP_PRIVATE_KEY: ${{ secrets.KANON_SMOKE_UNSET }}
+
   smoke:
     name: Agent lanes smoke
-    needs: [triage, implement, implement-revise, lead-revise, merge-reconcile, review, verify-acs, lead, lead-split, rebase, merge, lead-reconcile, project-digest, weekly-digest, explore, dispatch-sweep, issue-backstop, code-audit, overseer, explore-telemetry, deploy-diagnose, release-announce]
+    needs: [triage, implement, implement-revise, lead-revise, merge-reconcile, review, verify-acs, lead, lead-split, rebase, merge, lead-reconcile, project-digest, weekly-digest, explore, dispatch-sweep, issue-backstop, code-audit, overseer, explore-telemetry, deploy-diagnose, release-announce, upgrade]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -371,7 +383,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key)=\(.value.result)"'
-          echo "$RESULTS" | jq -e 'to_entries | length == 22 and all(.value.result == "success" or .value.result == "skipped")'
+          echo "$RESULTS" | jq -e 'to_entries | length == 23 and all(.value.result == "success" or .value.result == "skipped")'
 
       # For the fixture adopter only. lane-check itself comes from `$/`.
       - uses: actions/checkout@v7
