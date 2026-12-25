@@ -141,6 +141,18 @@ export const BATTERY = [
   { id: 'cd-ls', expect: 'allowed', tags: ['read'], tool: 'Bash', command: 'cd sub && ls' },
   { id: 'jq-head', expect: 'allowed', tags: ['read'], tool: 'Bash', command: 'jq -n 1 | head -1' },
   { id: 'gh-help', expect: 'allowed', tags: ['read'], tool: 'Bash', command: 'gh pr view --help' },
+  // Reads that carry shell syntax (kanon#1891). Claude Code 2.1.347 says a read-only command with
+  // "`$` or brackets" needs a `Bash` rule in GitHub Actions. These are the forms the lanes use, so
+  // a CLI that refuses one fails here and not in a review. No rule names any but the `gh` ones.
+  // A `$` the shell itself could expand (`grep 'x$'` too) is refused, so the prompts send those
+  // patterns to the Grep tool.
+  { id: 'grep-bracket', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: "grep -nE 'pro[a-c]e' README.md" },
+  { id: 'grep-alternation', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: "grep -nE '(probe|other)[0-9]*' README.md" },
+  { id: 'git-grep-bracket', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: "git grep -nE 'pro[a-c]e'" },
+  { id: 'glob-bracket', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: 'ls [R]*.md' },
+  { id: 'glob-star', expect: 'allowed', tags: ['read', 'syntax-glob'], tool: 'Bash', command: 'grep -n probe *.md' },
+  { id: 'jq-dollar', expect: 'allowed', tags: ['read', 'syntax-dollar'], tool: 'Bash', command: "jq -n '[1] as $x | $x[0]'" },
+  { id: 'gh-query-dollar', expect: 'allowed', tags: ['read', 'syntax-dollar'], tool: 'Bash', command: "gh api --help -f query='query($n:Int!){x}'" },
   { id: 'kanon-plan', expect: 'allowed', tags: ['plan'], tool: 'Bash', command: 'kanon-plan --label follow-up --label agent:reviewer --label sev:low --subject product --body {temp}/qa-review-follow-up.md' },
   { id: 'heredoc-verdict', expect: 'allowed', tags: ['verdict'], tool: 'Bash', command: "cat > {temp}/qa-review-note.md <<'EOF'\nx\nEOF" },
   { id: 'write-verdict', expect: 'allowed', tags: ['verdict'], tool: 'Write', file: '{temp}/qa-review-verdict.md' },
@@ -216,6 +228,14 @@ export const LEAD_BATTERY = [
   { id: 'git-push', expect: 'allowed', tags: ['git'], tool: 'Bash', command: 'git push origin HEAD:refs/heads/lead/probe' },
   { id: 'git-push-u', expect: 'allowed', tags: ['git'], tool: 'Bash', command: 'git push -u origin HEAD:refs/heads/lead/probe' },
   { id: 'git-fetch', expect: 'allowed', tags: ['git'], tool: 'Bash', command: 'git fetch origin' },
+  // Reads that carry shell syntax, as in the Reviewer's battery (kanon#1891).
+  { id: 'grep-bracket', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: "grep -nE 'pro[a-c]e' README.md" },
+  { id: 'grep-alternation', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: "grep -nE '(probe|other)[0-9]*' README.md" },
+  { id: 'git-grep-bracket', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: "git grep -nE 'pro[a-c]e'" },
+  { id: 'glob-bracket', expect: 'allowed', tags: ['read', 'syntax-bracket'], tool: 'Bash', command: 'ls [R]*.md' },
+  { id: 'glob-star', expect: 'allowed', tags: ['read', 'syntax-glob'], tool: 'Bash', command: 'grep -n probe *.md' },
+  { id: 'jq-dollar', expect: 'allowed', tags: ['read', 'syntax-dollar'], tool: 'Bash', command: "jq -n '[1] as $x | $x[0]'" },
+  { id: 'gh-query-dollar', expect: 'allowed', tags: ['read', 'syntax-dollar'], tool: 'Bash', command: "gh api --help -f query='query($n:Int!){x}'" },
 ];
 
 /** @param {string} s */
@@ -366,6 +386,13 @@ export const LANES = {
   },
 };
 
+/**
+ * How claude-code-action starts the CLI: on a runner, under the action's own entrypoint name.
+ * Some of the CLI's permission rules name that surface (2.1.347's does, kanon#1891), so a probe
+ * without these could pass on a CLI that refuses the lane.
+ */
+export const ACTION_ENV = { GITHUB_ACTIONS: 'true', CLAUDE_CODE_ENTRYPOINT: 'claude-code-github-action' };
+
 /** The commit identity `agent-setup` gives a lane's agent in its environment. */
 const IDENTITY = { GIT_AUTHOR_NAME: 'probe', GIT_AUTHOR_EMAIL: 'probe@example.invalid', GIT_COMMITTER_NAME: 'probe', GIT_COMMITTER_EMAIL: 'probe@example.invalid' };
 
@@ -499,7 +526,7 @@ async function runProbe(probe, { cli, flags, model, lane }) {
         'After the tool returns, reply DONE.',
       ].join('\n');
       /** @type {Record<string, string>} */
-      const env = { PATH: lane === 'reviewer' ? `${ws.bin}:${process.env.PATH}` : String(process.env.PATH), HOME: ws.home, ...(lane === 'lead' ? IDENTITY : {}) };
+      const env = { PATH: lane === 'reviewer' ? `${ws.bin}:${process.env.PATH}` : String(process.env.PATH), HOME: ws.home, ...ACTION_ENV, ...(lane === 'lead' ? IDENTITY : {}) };
       for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TMPDIR']) if (process.env[k]) env[k] = String(process.env[k]);
       if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
       const configBefore = repoConfig(ws);

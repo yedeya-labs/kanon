@@ -163,7 +163,8 @@ jobs:
         `gh issue comment <number> --body '...'`, for the issues above and no other, with the
         number first and `--body` right after it: any other spelling is refused. Every other
         command is refused, and so is a shell variable in a command, so write every value
-        literally, and quote the body in single quotes.
+        literally, and quote the body in single quotes. Use the Grep tool for any pattern
+        holding `$`: the shell refuses `grep 'x$'` too.
 
         YOUR PROJECT'S INSTRUCTIONS ARE NOT LOADED FOR YOU. Read `CLAUDE.md` and `AGENTS.md`
         at the repository root yourself, if they exist, and `docs/qa/adoption.md`'s

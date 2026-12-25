@@ -725,7 +725,8 @@ jobs:
         git. `gh pr`, `gh issue`, `gh run`, `gh search` and `gh api` as named in your
         flags. Every other command is refused, and so is a shell variable in a
         command, so write every value literally. A count you would have measured with
-        a script, measure with Grep, Glob or a read-only command instead.
+        a script, measure with Grep, Glob or a read-only command instead. Use the
+        Grep tool for any pattern holding `$`: the shell refuses `grep 'x$'` too.
 
         YOUR PROJECT'S INSTRUCTIONS ARE NOT LOADED FOR YOU. Read `CLAUDE.md` and
         `AGENTS.md` at the repository root yourself, if they exist.

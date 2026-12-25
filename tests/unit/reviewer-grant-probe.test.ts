@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  BATTERY, LEAD_BATTERY, LEAD_RECORD, RECORD, actionPin, batteryDigest, flagsDigest, judge, leadFlags, probeArgs,
+  ACTION_ENV, BATTERY, LEAD_BATTERY, LEAD_RECORD, RECORD, actionPin, batteryDigest, flagsDigest, judge, leadFlags, probeArgs,
   probedFlags, probeInput, reviewerFlags,
 } from '../../.github/scripts/reviewer-grant-probe.mjs';
 import { claudeArgWords } from '../../scripts/lib/claude-args.mjs';
@@ -141,6 +141,28 @@ describe('the battery keeps the bar #276 and #282 set', () => {
 
   it('gives every probe a unique id', () => {
     expect(new Set(BATTERY.map((p) => p.id)).size).toBe(BATTERY.length);
+  });
+});
+
+describe('both batteries read with shell syntax, as the lanes do (kanon#1891)', () => {
+  const shapes: [string, RegExp][] = [['syntax-bracket', /\[[^\]]+\]/], ['syntax-glob', /\*/], ['syntax-dollar', /\$/]];
+  it.each([['reviewer', BATTERY], ['lead', LEAD_BATTERY]] as const)('the %s battery allows a bracket, a glob and a `$`', (_lane, battery) => {
+    for (const [tag, shape] of shapes) {
+      const commands = battery.filter((p) => p.tags.includes(tag) && p.expect === 'allowed').map((p) => (p.tool === 'Bash' ? p.command : ''));
+      expect(commands.length, tag).toBeGreaterThan(0);
+      expect(commands.filter((c) => !shape.test(c)), tag).toEqual([]);
+    }
+    // One `$` read no rule names, so it rests on the CLI's own read-only set.
+    expect(battery.some((p) => p.tags.includes('syntax-dollar') && p.tool === 'Bash' && !p.command.startsWith('gh '))).toBe(true);
+  });
+
+  it('starts the CLI as claude-code-action does, so a rule for that surface applies', () => {
+    expect(ACTION_ENV).toEqual({ GITHUB_ACTIONS: 'true', CLAUDE_CODE_ENTRYPOINT: 'claude-code-github-action' });
+    expect(readFileSync(new URL('../../.github/scripts/reviewer-grant-probe.mjs', import.meta.url), 'utf8')).toMatch(/const env = \{[^\n]*\.\.\.ACTION_ENV/);
+  });
+
+  it.each(['agent-lead.yml', 'agent-lead-revise.yml', 'agent-deploy-diagnose.yml', 'review-agent-job.yml'])('%s sends a pattern holding `$` to the Grep tool', (file) => {
+    expect(readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), 'utf8')).toMatch(/Use the\s+Grep\s+tool for any pattern\s+holding `\$`/);
   });
 });
 
