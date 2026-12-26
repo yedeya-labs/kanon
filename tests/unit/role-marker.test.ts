@@ -228,6 +228,7 @@ const SIGNED: Record<string, string> = {
   'scripts/issue-backstop.mjs': 'Lead',
   'scripts/default-branch-red.mjs': 'Lead',
   'scripts/lead-reconcile.mjs': 'Lead',
+  'scripts/upgrade-lane.mjs': 'Lead',
   'scripts/overseer-file.mjs': 'Overseer',
   'scripts/telemetry-file.mjs': 'Explorer',
 };

@@ -56,6 +56,8 @@ export const TRIGGERS: Record<string, Trigger[]> = {
   'agent-deploy-diagnose.yml': ['deploy-failed'],
   // kanon#1190: a published release, judged by whoever published it.
   'agent-release-announce.yml': ['release-published', 'dispatch'],
+  // Project #1718's brief, Issue B: no Dependabot event (decision 6).
+  'agent-upgrade.yml': ['schedule', 'dispatch'],
 };
 
 /** Triggers `kanon init` no longer writes and a lane still takes, from a caller written before (kanon#1913). */

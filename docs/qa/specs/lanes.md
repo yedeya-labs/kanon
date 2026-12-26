@@ -48,7 +48,7 @@ Seeded by project [#1718](https://github.com/yedeya-labs/kanon/issues/1718)'s br
 
 ### The lane
 
-- `[LANE-25]` `[seed]` The upgrade lane runs no model. It runs on a daily schedule and on dispatch, behind the membership gate (`K-AGENT-45`). When the repository opts in and a target exists, it files one issue titled `Upgrade Kanon to <target>`, carrying a marker that names the target, on the Development Automation milestone, and labels it `agent:implement`. When it doesn't opt in, the lane files, labels and closes nothing, and its summary says so.
+- `[LANE-25]` `[seed]` The upgrade lane runs no model. It runs on a daily schedule and on dispatch, behind the membership gate (`K-AGENT-45`). When the repository opts in and a target exists, it files one issue titled `Upgrade Kanon to <target>`, carrying a marker that names the target, on the Development Automation milestone, and labels it `agent:implement`. When the lane's own issue for the current target was closed as not planned, it files nothing until there is a newer target, and its summary says so. When it doesn't opt in, the lane files, labels and closes nothing, and its summary says so.
 - `[LANE-26]` `[seed]` The upgrade lane keeps at most one open upgrade issue. On a newer target, it retargets an open upgrade issue that no open pull request closes (its title, its marker and a comment), and on one that a pull request already closes, it comments once naming the newer release and changes nothing else. It never labels an issue that carries `decision:needed`.
 
 ### The Implementer's upgrade

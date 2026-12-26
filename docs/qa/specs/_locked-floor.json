@@ -24,6 +24,8 @@
     "LANE-22",
     "LANE-23",
     "LANE-24",
+    "LANE-25",
+    "LANE-26",
     "MCP-1",
     "MCP-2",
     "MCP-3",
@@ -52,6 +54,10 @@
     "STAT-11",
     "STAT-12",
     "STAT-13",
-    "STAT-14"
+    "STAT-14",
+    "STAT-15",
+    "STAT-16",
+    "STAT-17",
+    "STAT-18"
   ]
 }

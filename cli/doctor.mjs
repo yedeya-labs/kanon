@@ -558,6 +558,15 @@ export const kanonPins = (texts) => {
 };
 
 /**
+ * The Kanon releases the callers pin: `kanonPins`, less a prebuilt notify hook's pin of Kanon's
+ * own notify action, which follows the callers' pin rather than being one (plan 0011 decision
+ * 18). Doctor and the upgrade lane (`scripts/upgrade-lane.mjs`) read the pin with this one.
+ * @param {Map<string, string>} texts by path, the files under `.github/`
+ * @returns {Map<string, string[]>} release → the files that pin it
+ */
+export const callerPins = (texts) => kanonPins(new Map([...texts].map(([p, t]) => [p, p === NOTIFY_HOOK ? t.split('\n').filter((l) => !PREBUILT_REF.test(l)).join('\n') : t])));
+
+/**
  * The date the adoption record says bootstrap ended (`K-ADOPT-6`): the first `ended YYYY-MM-DD`
  * or `in bootstrap since YYYY-MM-DD` code span under `## Bootstrap`, outside fences, when it is
  * the former (`K-LAYOUT-10`). Null for a record still in bootstrap, or one that doesn't say.
@@ -1181,7 +1190,7 @@ export const diagnose = async (deps, opts) => {
   // The release the callers pin, and the one to check against.
   // A prebuilt notify hook's pin of Kanon's own notify action is not the callers' pin: it follows
   // theirs, and `notify.hook-pin-behind` notes a mismatch without blocking (plan 0011 decision 18).
-  const pins = kanonPins(new Map([...texts].map(([p, t]) => [p, p === NOTIFY_HOOK ? t.split('\n').filter((l) => !PREBUILT_REF.test(l)).join('\n') : t])));
+  const pins = callerPins(texts);
   const exact = [...pins.keys()].filter((r) => EXACT_RELEASE.test(r));
   if (!exact.length) return { error: `nothing in ${repo}'s .github/ pins Kanon to an exact release (yedeya-labs/kanon/...@vX.Y.Z, or @candidate-vX.Y.Z). Install it with kanon init first.` };
   const laneCallers = [...workflows].flatMap(([, wf]) => Object.values(isMap(wf.jobs) ? wf.jobs : {}).map((j) => kanonCall(j?.uses)).filter((c) => c && c.workflow.startsWith('agent-')).map((c) => /** @type {{ ref: string }} */ (c).ref));

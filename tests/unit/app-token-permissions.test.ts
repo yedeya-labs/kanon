@@ -55,6 +55,9 @@ const DIRECT: Record<string, { step: string; perms: Perms }> = {
   // The issue backstop reads the opened issue, sets its bucket, adds a label (creating it first)
   // and comments on it (kanon#768).
   'agent-issue-backstop.yml': { step: 'app-token', perms: { issues: 'write' } },
+  // Project #1718's brief, Issue B: it files and retargets the upgrade issue, and reads the open
+  // pull requests that close it (the Owner's answer to the plan, 2026-12-25).
+  'agent-upgrade.yml': { step: 'app-token', perms: { issues: 'write', 'pull-requests': 'read' } },
   // The code audit reads the tree, and searches, files and comments on issues.
   'agent-code-audit.yml': { step: 'app-token', perms: { contents: 'read', issues: 'write' } },
   // The Overseer's agent reads the tree, issues, pull requests and the workflow history, and
