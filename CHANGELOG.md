@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.47.0](https://github.com/yedeya-labs/kanon/compare/candidate-v0.46.0...candidate-v0.47.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lanes:** a caller of the Overseer lane must grant `pull-requests: read`; without it the caller fails to start on every trigger.
+
+### Features
+
+* **lanes:** add the upgrade lane, which files the upgrade issue for the Implementer ([#1936](https://github.com/yedeya-labs/kanon/issues/1936)) ([9b894b3](https://github.com/yedeya-labs/kanon/commit/9b894b3465791281ce2fe11b945772d045a45230))
+* **lanes:** read the Kanon upgrades choice and resolve the upgrade's target ([#1923](https://github.com/yedeya-labs/kanon/issues/1923)) ([a9bc7d3](https://github.com/yedeya-labs/kanon/commit/a9bc7d345ba18e4ad0d99346a13af99f2458da70))
+
+
+### Bug Fixes
+
+* **dispatch-sweep:** only a member's comment answers or holds an issue ([#1931](https://github.com/yedeya-labs/kanon/issues/1931)) ([4165eb5](https://github.com/yedeya-labs/kanon/commit/4165eb56b0c696bd2e647a01e13cd7fe200d3455))
+* **lanes:** hold an upgrade candidate to the promotion's whole end-to-end gate ([#1935](https://github.com/yedeya-labs/kanon/issues/1935)) ([755c834](https://github.com/yedeya-labs/kanon/commit/755c834d0cb191b2088b5c3dd58391756cc83d16))
+* **lanes:** probe reads that carry shell syntax, and send `$` patterns to Grep ([#1929](https://github.com/yedeya-labs/kanon/issues/1929)) ([de97d94](https://github.com/yedeya-labs/kanon/commit/de97d94d48558c3c84c6d0a1a0e40b7fce7635f1))
+* **lanes:** start the rebase lane and the Overseer after a merge without pull_request_target ([#1934](https://github.com/yedeya-labs/kanon/issues/1934)) ([3992992](https://github.com/yedeya-labs/kanon/commit/3992992ab690735381d605220ed470628e023860))
+* **release:** only the release-PR guard's own comment stops it refusing a stale head again ([#1928](https://github.com/yedeya-labs/kanon/issues/1928)) ([804a266](https://github.com/yedeya-labs/kanon/commit/804a2662bc2e658a1fc4cc5be10f5e94514df772))
+* **rulebook:** state K-MERGE-14's one retry of a re-requested review ([#1901](https://github.com/yedeya-labs/kanon/issues/1901)) ([50deabb](https://github.com/yedeya-labs/kanon/commit/50deabb072266b8e839be5fb26f1aa49d94ebb0e))
+
+
+### Documentation
+
+* **metrics:** refresh the public metrics page ([#1750](https://github.com/yedeya-labs/kanon/issues/1750)) ([cbe4ed7](https://github.com/yedeya-labs/kanon/commit/cbe4ed7ea1e3af9f8c2de22c6b2dfc9274948d72))
+* point the docs at v0.45.0 ([#1749](https://github.com/yedeya-labs/kanon/issues/1749)) ([f05c396](https://github.com/yedeya-labs/kanon/commit/f05c39603c2ef57211580e7eac03123c343e985e))
+* **projects:** brief for [#1718](https://github.com/yedeya-labs/kanon/issues/1718), an opt-in upgrade lane that carries a repository to each new Kanon release ([#1719](https://github.com/yedeya-labs/kanon/issues/1719)) ([e381afb](https://github.com/yedeya-labs/kanon/commit/e381afbe32e37502164fe0863ab8fc4c9d5f16c0))
+
+
+### CI
+
+* **deps:** Bump the github-actions group across 2 directories with 2 updates ([#1926](https://github.com/yedeya-labs/kanon/issues/1926)) ([f447d9d](https://github.com/yedeya-labs/kanon/commit/f447d9dcd4d9aa08f48a0e1bd9b019a270a57e93))
+* **deps:** run Kanon on candidate v0.46.0 ([#1925](https://github.com/yedeya-labs/kanon/issues/1925)) ([0e301ab](https://github.com/yedeya-labs/kanon/commit/0e301abab9cd2ab467f0e4a44c2844d1fa8d8ce7))
+
 ## [0.46.0](https://github.com/yedeya-labs/kanon/compare/candidate-v0.45.0...candidate-v0.46.0) (2026-12-22)
 
 
