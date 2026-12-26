@@ -3,40 +3,85 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ROOT } from './helpers/adopter.js';
 import * as promote from '../../scripts/promote.mjs';
-import { E2E_CHECK, KANON_REPO, REPORTER_APP_ID, releaseRank, resolveUpgradeTarget } from '../../scripts/lib/upgrade-target.mjs';
+import { E2E_CHECK, HARNESS, KANON_REPO, REPORTER_APP_ID, releaseRank, resolveUpgradeTarget } from '../../scripts/lib/upgrade-target.mjs';
 
 /**
- * `[LANE-23]` (project #1718's brief, decision 2): under `stable`, the upgrade's target is Kanon's
- * latest release; under `candidates`, the later of that and the newest `candidate-vX.Y.Z` whose
- * commit carries a completed, successful `kanon-e2e` check run by the Reporter App, matched by the
- * App id. A target is always later than the one release the callers pin. `[LANE-24]`: the target
- * reads Kanon's public repository and nothing of the repository it is resolved for.
+ * `[LANE-23]` (project #1718's brief, decision 2; the Owner's decision on #1924): under `stable`,
+ * the upgrade's target is Kanon's latest release; under `candidates`, the later of that and the
+ * newest `candidate-vX.Y.Z` that passes the promotion's whole end-to-end gate (plan 0012 §8.2):
+ * the Reporter App's latest `kanon-e2e` check run on its commit, matched by the App id, concluded
+ * success, and the harness run its `external_id` links is a run of the harness's `e2e.yml` on its
+ * default branch whose `start` job records this candidate and whose `verdict` job succeeded. A
+ * target is always later than the one release the callers pin. `[LANE-24]`: the target reads
+ * Kanon's public repository and the harness's, and nothing of the repository it is resolved for.
  *
- * GitHub is a double: each case says what Kanon's repository holds, and the resolver only reads.
+ * GitHub is a double: each case says what Kanon's repository and the harness hold, and the
+ * resolver only reads.
  */
 
-type Run = { id: number, name?: string, head_sha?: string, status?: string, conclusion?: string | null, app?: { id: number } };
+type Run = { id: number, name?: string, head_sha?: string, status?: string, conclusion?: string | null, app?: { id: number }, external_id?: string | null };
+/** A harness run, as the double serves it. Unset fields are a good run for the candidate whose check run links it. */
+type HarnessRun = { path?: string, branch?: string, repo?: string, start?: string, verdict?: string | null, missing?: boolean };
 type World = {
   latest?: string | null,
   candidates?: Record<string, string>,
   stables?: string[],
   runs?: Record<string, Run[]>,
   annotated?: Record<string, string>,
+  /** By harness run id: what the run holds, where it isn't the good run. */
+  harness?: Record<string, HarnessRun>,
 };
 
-const passed = (sha: string, id = 1, app = REPORTER_APP_ID): Run => ({ id, name: E2E_CHECK, head_sha: sha, status: 'completed', conclusion: 'success', app: { id: app } });
+/** The harness run a check run links, by default: one of its own for each commit and check run id. */
+const harnessRunOf = (sha: string, id = 1) => `${id}${[...sha].map((c) => c.charCodeAt(0)).join('')}`;
+/** A successful Reporter check run on the commit, linking its harness run, attempt 1. */
+const passed = (sha: string, id = 1, app = REPORTER_APP_ID): Run => ({ id, name: E2E_CHECK, head_sha: sha, status: 'completed', conclusion: 'success', app: { id: app }, external_id: `${harnessRunOf(sha, id)}-1` });
 
-/** Kanon's repository, as the resolver reads it. Records every path it was asked for. */
+/** Kanon's repository and the harness, as the resolver reads them. Records every path it was asked for. */
 const github = (w: World) => {
   const calls: string[] = [];
+  // What `ghApi` throws for a 404, which both the promotion's gate and the resolver read.
+  const notFound = (path: string) => new promote.ApiError(`${path}: gh: Not Found (HTTP 404)`, 404);
+  /** The check run that links the harness run `id`, and the candidate on its commit. */
+  const linking = (id: string) => {
+    const run = Object.values(w.runs ?? {}).flat().find((r) => String(r.external_id ?? '').startsWith(`${id}-`));
+    const tag = Object.entries(w.candidates ?? {}).find(([, sha]) => sha === run?.head_sha)?.[0];
+    return { sha: run?.head_sha ?? '?', tag: tag ?? '?' };
+  };
+  const harness = (rest: string) => {
+    if (rest === '') return { full_name: HARNESS, default_branch: 'main' };
+    const run = /^actions\/runs\/(\d+)$/.exec(rest);
+    const jobs = /^actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?/.exec(rest);
+    const id = run?.[1] ?? jobs?.[1];
+    if (!id) return undefined;
+    const h = w.harness?.[id] ?? {};
+    if (h.missing) throw notFound(`repos/${HARNESS}/${rest}`);
+    if (run) {
+      return { id: Number(id), path: h.path ?? promote.HARNESS_WORKFLOW, head_branch: h.branch ?? 'main', head_repository: { full_name: h.repo ?? HARNESS }, html_url: `https://github.com/${HARNESS}/actions/runs/${id}` };
+    }
+    const { tag, sha } = linking(id);
+    const page = Number(new URLSearchParams(rest.split('?')[1]).get('page') ?? '1');
+    if (page > 1) return { jobs: [] };
+    return { jobs: [
+      { name: h.start ?? promote.startJobName(tag, sha), conclusion: 'success' },
+      { name: 'the tests', conclusion: 'success' },
+      ...(h.verdict === null ? [] : [{ name: promote.VERDICT_JOB, conclusion: h.verdict ?? 'success' }]),
+    ] };
+  };
   const api = (path: string, opts?: { method?: string }) => {
     calls.push(path);
     if (opts?.method && opts.method !== 'GET') throw new Error(`the resolver only reads; it asked to ${opts.method} ${path}`);
+    const theHarness = `repos/${HARNESS}`;
+    if (path === theHarness || path.startsWith(`${theHarness}/`)) {
+      const got = harness(path.slice(theHarness.length + 1));
+      if (got === undefined) throw new Error(`unexpected read: ${path}`);
+      return got;
+    }
     const base = `repos/${KANON_REPO}/`;
     if (!path.startsWith(base)) throw new Error(`the resolver read another repository: ${path}`);
     const rest = path.slice(base.length);
     if (rest === 'releases/latest') {
-      if (w.latest === null || w.latest === undefined) throw Object.assign(new Error(`${path}: gh: Not Found (HTTP 404)`), { status: 404 });
+      if (w.latest === null || w.latest === undefined) throw notFound(path);
       return { tag_name: w.latest };
     }
     if (rest === 'git/matching-refs/tags/candidate-v') {
@@ -233,6 +278,104 @@ describe('under `candidates`', () => {
   });
 });
 
+describe('under `candidates`, the harness run the check run links', () => {
+  const world = (over: Partial<World> = {}): World => ({ latest: 'v0.46.0', candidates: { 'candidate-v0.47.0': 'c47' }, runs: { c47: [passed('c47')] }, ...over });
+  const target = (w: World) => resolveUpgradeTarget({ choice: 'candidates', pins: pinned('v0.45.0'), api: github(w).api });
+
+  it('[LANE-23] a candidate is a target when the linked harness run tested it and its `verdict` job succeeded', () => {
+    const { api, calls } = github(world());
+    const r = resolveUpgradeTarget({ choice: 'candidates', pins: pinned('v0.45.0'), api });
+    expect(r.target).toBe('candidate-v0.47.0');
+    expect(r.why).toContain(`the harness run https://github.com/${HARNESS}/actions/runs/${harnessRunOf('c47')}, attempt 1, of ${promote.HARNESS_WORKFLOW} on main for candidate-v0.47.0`);
+    expect(calls).toContain(`repos/${HARNESS}/actions/runs/${harnessRunOf('c47')}`);
+    expect(calls).toContain(`repos/${HARNESS}/actions/runs/${harnessRunOf('c47')}/attempts/1/jobs?per_page=100&page=1`);
+  });
+
+  it('[LANE-23] a Reporter success linking a harness run that tested another candidate is no target', () => {
+    for (const start of [promote.startJobName('candidate-v0.46.0', 'c46'), promote.startJobName('candidate-v0.47.0', 'other'), promote.startJobName('candidate-v0.48.0', 'c47')]) {
+      const r = target(world({ harness: { [harnessRunOf('c47')]: { start } } }));
+      expect(r.target, start).toBe('v0.46.0');
+      expect(r.why, start).toContain(`not ${JSON.stringify(promote.startJobName('candidate-v0.47.0', 'c47'))}`);
+    }
+  });
+
+  it("[LANE-23] a Reporter success linking a harness run whose `verdict` job didn't succeed, or is missing, is no target", () => {
+    for (const verdict of ['failure', 'cancelled', null]) {
+      const r = target(world({ harness: { [harnessRunOf('c47')]: { verdict } } }));
+      expect(r.target, String(verdict)).toBe('v0.46.0');
+      expect(r.why, String(verdict)).toContain(`\`${promote.VERDICT_JOB}\` job ${verdict ? `concluded ${verdict}` : 'is missing'}`);
+    }
+  });
+
+  it('[LANE-23] a Reporter success that links no harness run is no target', () => {
+    for (const external_id of [null, '', harnessRunOf('c47'), 'abc-1', `${harnessRunOf('c47')}-1-2`]) {
+      const r = target(world({ runs: { c47: [{ ...passed('c47'), external_id }] } }));
+      expect(r.target, String(external_id)).toBe('v0.46.0');
+      expect(r.why, String(external_id)).toContain('links no harness run');
+    }
+  });
+
+  it("[LANE-23] a Reporter success linking a run that isn't the harness's `e2e.yml` on its default branch, or that doesn't exist, is no target", () => {
+    const cases: Array<[HarnessRun, string]> = [
+      [{ path: '.github/workflows/probe.yml' }, `a run of .github/workflows/probe.yml, not ${promote.HARNESS_WORKFLOW}`],
+      [{ branch: 'forged' }, `on ${HARNESS}'s forged, not ${HARNESS}'s default branch main`],
+      [{ repo: 'someone/fork' }, `on someone/fork's main, not ${HARNESS}'s default branch main`],
+      [{ missing: true }, `links the harness run ${harnessRunOf('c47')}, which ${HARNESS} doesn't have`],
+    ];
+    for (const [run, why] of cases) {
+      const r = target(world({ harness: { [harnessRunOf('c47')]: run } }));
+      expect(r.target, why).toBe('v0.46.0');
+      expect(r.why, why).toContain(why);
+    }
+  });
+
+  it('[LANE-23] an older candidate the whole gate passed is chosen past a newer one whose harness run tested another', () => {
+    const r = target(world({ candidates: { 'candidate-v0.47.0': 'c47', 'candidate-v0.48.0': 'c48' }, runs: { c47: [passed('c47', 1)], c48: [passed('c48', 2)] }, harness: { [harnessRunOf('c48', 2)]: { start: promote.startJobName('candidate-v0.47.0', 'c47') } } }));
+    expect(r.target).toBe('candidate-v0.47.0');
+    expect(r.why).toContain('`candidate-v0.48.0`, newer, did not pass the end-to-end gate');
+  });
+
+  it("[LANE-23] a candidate whose commit predates the end-to-end gate is never a target: the promotion's \"not gated\" pass does not carry over", () => {
+    // The promotion passes such a candidate without reading a check run (plan 0012 decision 3).
+    // The resolver never asks whether a commit carries the gate: it holds every candidate to it.
+    const { api, calls } = github(world({ runs: {} }));
+    const r = resolveUpgradeTarget({ choice: 'candidates', pins: pinned('v0.45.0'), api });
+    expect(r.target).toBe('v0.46.0');
+    expect(r.why).toContain(`no \`${E2E_CHECK}\` check run by the Reporter (App id ${REPORTER_APP_ID}) on candidate-v0.47.0's commit c47`);
+    expect(calls.some((c) => c.includes('/contents/'))).toBe(false);
+  });
+
+  it("[LANE-23] the resolver and the promotion's gate agree on every candidate that carries the gate", () => {
+    // The promotion's own `endToEnd`, over the same double: its commit carries the gate, and the
+    // red-issue search it adds to a hold's evidence answers nothing.
+    const gated = (w: World) => {
+      const { api } = github(w);
+      return (path: string, opts?: { method?: string, raw?: boolean }) => {
+        if (path === `repos/${KANON_REPO}/contents/scripts/promote.mjs?ref=c47`) return `export const E2E_CHECK = '${E2E_CHECK}';\n`;
+        if (path.startsWith('search/issues?')) return { total_count: 0, items: [] };
+        return api(path, opts);
+      };
+    };
+    const worlds: World[] = [
+      world(),
+      world({ runs: {} }),
+      world({ runs: { c47: [{ ...passed('c47'), conclusion: 'failure' }] } }),
+      world({ runs: { c47: [passed('c47', 1, 12345)] } }),
+      world({ runs: { c47: [{ ...passed('c47'), external_id: null }] } }),
+      world({ harness: { [harnessRunOf('c47')]: { start: promote.startJobName('candidate-v0.46.0', 'c46') } } }),
+      world({ harness: { [harnessRunOf('c47')]: { verdict: 'failure' } } }),
+      world({ harness: { [harnessRunOf('c47')]: { branch: 'forged' } } }),
+      world({ harness: { [harnessRunOf('c47')]: { missing: true } } }),
+    ];
+    for (const w of worlds) {
+      const promoted = promote.endToEnd(gated(w), KANON_REPO, { name: 'candidate-v0.47.0', sha: 'c47' }).pass;
+      expect(target(w).target === 'candidate-v0.47.0', JSON.stringify(w)).toBe(promoted);
+    }
+    expect(worlds.map((w) => target(w).target)).toContain('v0.46.0');
+    expect(worlds.map((w) => target(w).target)).toContain('candidate-v0.47.0');
+  });
+});
+
 describe('the gate is the promotion\'s, not a copy of it', () => {
   it("[LANE-23] the check's name and the Reporter's App id are the very bindings promote.mjs exports", () => {
     expect(E2E_CHECK).toBe(promote.E2E_CHECK);
@@ -241,6 +384,18 @@ describe('the gate is the promotion\'s, not a copy of it', () => {
     expect(source).toMatch(/import \{[^}]*\bE2E_CHECK\b[^}]*\bREPORTER_APP_ID\b[^}]*\} from '\.\.\/promote\.mjs';/);
     expect(source).not.toContain(String(promote.REPORTER_APP_ID));
     expect(source).not.toContain(`'${promote.E2E_CHECK}'`);
+  });
+
+  it("[LANE-23] the gate is the promotion's own function, which `endToEnd` calls too, never a partial copy", () => {
+    const source = readFileSync(join(ROOT, 'scripts/lib/upgrade-target.mjs'), 'utf8');
+    expect(source).toMatch(/import \{[^}]*\breporterGate\b[^}]*\} from '\.\.\/promote\.mjs';/);
+    // None of the gate's own reads is repeated in the code (its comments may name them).
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(code).not.toMatch(/check-runs|external_id|actions\/runs|head_branch/);
+    const promotion = readFileSync(join(ROOT, 'scripts/promote.mjs'), 'utf8');
+    const endToEnd = promotion.slice(promotion.indexOf('export function endToEnd('));
+    expect(endToEnd.slice(0, endToEnd.indexOf('\n}\n'))).toMatch(/\breporterGate\(api, repo, candidate\)/);
+    expect(HARNESS).toBe(promote.HARNESS);
   });
 });
 
@@ -260,10 +415,20 @@ describe("the target decides nothing by the repository's name", () => {
     expect(answers[2]).toEqual(answers[0]);
   });
 
-  it("[LANE-24] never reads the repository's name or owner, and reads only Kanon's public repository", () => {
+  it("[LANE-24] never reads the repository's name or owner, and reads only Kanon's public repository and the harness's", () => {
     const source = readFileSync(join(ROOT, 'scripts/lib/upgrade-target.mjs'), 'utf8');
     expect(source).not.toMatch(/GITHUB_REPOSITORY|repository_owner|process\.env/);
     expect(KANON_REPO).toBe('yedeya-labs/kanon');
+    expect(HARNESS).toBe('kanon-e2e/harness');
+    // The double refuses any other repository, and any search; the reads it recorded say the same.
+    const { api, calls } = github({ latest: 'v0.46.0', candidates: { 'candidate-v0.47.0': 'c47' }, runs: { c47: [passed('c47')] } });
+    expect(resolveUpgradeTarget({ choice: 'candidates', pins: pinned('v0.45.0'), api }).target).toBe('candidate-v0.47.0');
+    expect(calls.some((p) => p.startsWith(`repos/${KANON_REPO}/`))).toBe(true);
+    expect(calls.some((p) => p === `repos/${HARNESS}` || p.startsWith(`repos/${HARNESS}/`))).toBe(true);
+    for (const path of calls) {
+      expect(path.startsWith(`repos/${KANON_REPO}/`) || path === `repos/${HARNESS}` || path.startsWith(`repos/${HARNESS}/`), path).toBe(true);
+      expect(path, path).not.toMatch(/(^|\/)search\//);
+    }
   });
 
   it('[LANE-24] no Kanon workflow calls the reader or the resolver: Kanon\'s pin job is unchanged', () => {

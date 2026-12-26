@@ -51,7 +51,7 @@ The library scripts that decide a verdict, gate a lane, mint or narrow what a to
 - `^scripts/incremental-review\.mjs$` `pipeline` `always` — how much of a pull request a re-review reads
 - `^scripts/lane-gate\.mjs$` `auth` `always` — the membership gate every lane runs before it mints a token (`K-AGENT-45`)
 - `^scripts/caller-pin\.mjs$` `pipeline` `always` — which Kanon release a lane runs, with its token, when started from another branch
-- `^scripts/lib/upgrade-target\.mjs$` `pipeline` `always` — which Kanon release the upgrade lane carries a repository to, and so which code an agent installs into its judging workflows: under `candidates`, only a candidate the Reporter App's `kanon-e2e` check run passed (`[LANE-23]`; the Owner's decision on #1916, 2026-12-22)
+- `^scripts/lib/upgrade-target\.mjs$` `pipeline` `always` — which Kanon release the upgrade lane carries a repository to, and so which code an agent installs into its judging workflows: under `candidates`, only a candidate the promotion's whole end-to-end gate passed: the Reporter App's `kanon-e2e` check run and the harness run it links (`[LANE-23]`; the Owner's decisions on #1916, 2026-12-22, and on #1924)
 - `^scripts/app-register\.mjs$` `auth` `always` — the App logins, read from the register, by which the gates tell an agent's work from a person's
 - `^scripts/lib/role-marker\.mjs$` `auth` `always` — the role marker and the implementer status the Merger requires on a head
 - `^scripts/lib/oidc-subject\.mjs$` `auth` `always` — the OIDC subject the store roles trust
