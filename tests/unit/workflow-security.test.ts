@@ -271,15 +271,20 @@ describe("K-AGENT-48 pull_request_target checks out no fork's head, and runs a p
   });
 
   it("holds for every one of Kanon's workflows, but the named same-repository heads, and reads each chain's steps", () => {
-    const callers = docs.filter(({ doc }) => eventsOf(doc).includes('pull_request_target'));
-    expect(callers.map(({ file }) => file).sort()).toEqual([
+    const started = docs.filter(({ doc }) => eventsOf(doc).includes('pull_request_target'));
+    expect(started.map(({ file }) => file).sort()).toEqual([
       // kanon#1242: the backstop takes a milestone off a pull request, a fork's included, and
       // checks nothing out on that event.
       '.github/workflows/issue-backstop.yml',
-      '.github/workflows/overseer.yml',
-      '.github/workflows/rebase.yml',
       '.github/workflows/review.yml',
     ]);
+    // kanon#1913: these two lanes still take the event from an adopter's older caller, so each is
+    // walked as that caller starts it, though Kanon's own callers no longer do.
+    const older = ['agent-overseer', 'agent-rebase'].map((lane) => ({
+      file: `an older caller of ${lane}`,
+      doc: y(`on:\n  pull_request_target:\n    types: [closed]\njobs:\n  a:\n    uses: yedeya-labs/kanon/.github/workflows/${lane}.yml@v1.2.3\n`),
+    }));
+    const callers = [...started, ...older];
     const walks = callers.map(({ file, doc }) => ({ file, ...headCheckoutWalk(file, doc, loadLocal) }));
     for (const w of walks) expect(w.read, `${w.file}: steps read`).toBeGreaterThan(0);
     expect([...new Set(walks.flatMap((w) => w.found))].sort()).toEqual(Object.keys(SAME_REPOSITORY_HEADS).sort());

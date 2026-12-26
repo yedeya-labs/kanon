@@ -78,6 +78,8 @@ import {
   releasePin,
   laneCheckFile,
   loadRequirements,
+  OVERSEER_TRIGGER_PATH,
+  overseerTriggerFile,
   TELEMETRY_CALLER_PATH,
   telemetryCallerFile,
   TRIGGERS,
@@ -2626,7 +2628,9 @@ export const plannedFiles = ({ s, a, req, release, repo, today, read, workflows,
     // rewritten, the one change the lane needs to start (plan 0011 decision 17).
     const legacy = legacyChatRewrite(read(path), lane, req, release);
     if (legacy !== null) files.set(path, legacy);
-    else files.set(path, callerFile(lane, /** @type {import('./callers.mjs').Lane} */ (req.lanes[lane]), { release, ciName, defaultBranch: s.defaultBranch, path, claudeAuth: a.claudeAuth, names }));
+    else files.set(path, callerFile(lane, /** @type {import('./callers.mjs').Lane} */ (req.lanes[lane]), { release, ciName, defaultBranch: s.defaultBranch, claudeAuth: a.claudeAuth, names }));
+    // What starts the Overseer when a merge moves its caller's pin (kanon#1913).
+    if (TRIGGERS[lane]?.pinMoved) files.set(OVERSEER_TRIGGER_PATH, overseerTriggerFile(s.defaultBranch, path));
   }
   const identities = appIdentities(a, req);
   if (identities.length) files.set('.github/workflows/apps-check.yml', appsCheckFile(identities, release));

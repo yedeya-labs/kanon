@@ -45,8 +45,8 @@ const QUEUE_MAX: Record<string, string> = {
   'agent-verify-acs.yml': 'every label on the issue but `qa:verify`',
   'agent-deploy-diagnose.yml': 'a deploy run that succeeded, was cancelled or was skipped (plan 0010 D8)',
   'agent-release-announce.yml': 'a dispatch or release the gate refuses, for a tag a real run waits on (kanon#1190)',
-  // Its runtime-version trigger is a `pull_request_target: closed` on its caller's path (kanon#833).
-  'agent-overseer.yml': 'an unmerged close of a pull request that changes the caller',
+  // Its runtime-version trigger follows a push that changes its caller (kanon#1913).
+  'agent-overseer.yml': 'a direct push that changes the caller, or a merge that moves no agent runtime',
   // None of its runs skip; each is a different mandate, so a replaced pending run is a lost brief (kanon#1609).
   'agent-lead.yml': 'none, but every dispatch is another project\'s mandate',
 };

@@ -311,7 +311,7 @@ describe('the workflow wiring', () => {
   });
 
   // kanon#484: through a merge queue the CI run on a merge is the queue's, which the gate turns
-  // away; the merged pull request starts the lane instead. `pull_request_target` runs with the
+  // away; the merged pull request started the lane instead, from a caller written before kanon#1913. `pull_request_target` runs with the
   // base's secrets on a fork's pull request too, so only a merge into the default branch passes.
   const MERGED = {
     'github.event_name': 'pull_request_target', 'github.event.action': 'closed', 'github.event.pull_request.merged': true,

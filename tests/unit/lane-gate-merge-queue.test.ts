@@ -7,9 +7,9 @@ import { decide, triggeringActor } from '../../scripts/lane-gate.mjs';
  * Measured on Kanon's own `main` (2026-10-04): every `push` run there, CI included, carries
  * `actor` and `triggering_actor` both `github-merge-queue[bot]` — the queue pushes the merge,
  * not the member who queued it. The payload below is that shape. A bot is judged by the App
- * register alone, and the queue is not one of the repository's agent Apps, so the rebase
- * lane and the merge lane's sweep are refused on that trigger and fall back to their
- * schedules. docs/lanes.md says so; this pins the behaviour the paragraph describes, so the
+ * register alone, and the queue is not one of the repository's agent Apps, so the merge
+ * lane's sweep is refused on that trigger and falls back to its schedule. The rebase lane
+ * judges who merged instead (kanon#1913, lane-gate-mergers.test.ts). docs/lanes.md says so; this pins the behaviour the paragraph describes, so the
  * paragraph goes stale only with a red test.
  */
 describe('a CI completion on a merge-queue push (kanon#79)', () => {
@@ -42,8 +42,8 @@ describe('a CI completion on a merge-queue push (kanon#79)', () => {
 });
 
 /**
- * kanon#484: so the rebase lane's caller also starts it on the merged pull request
- * (`pull_request_target`, `closed`), which fires once the queue has merged it. Measured on Kanon's
+ * kanon#484, deprecated by #1913: a caller written before starts the rebase lane on the merged pull
+ * request (`pull_request_target`, `closed`), which fires once the queue has merged it. Measured on Kanon's
  * own `main` (2026-10-07): a pull request the queue merged names the member who queued it as
  * `merged_by`. The gate judges that member, never `sender`, and refuses a close that isn't a merge.
  */

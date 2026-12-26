@@ -16,7 +16,7 @@ import { AGENT_RUN, GRANT_RECORD, LEDGER, compareVersions, parseWatermark, revie
 const KANON = fileURLToPath(new URL('../../', import.meta.url));
 const fenced = (...lines: string[]) => ['# Capability ledger', '', 'Prose.', '', '```text', ...lines, '```', ''].join('\n');
 const RUNTIME = { action: 'v1.0.241', cli: '2.1.289' };
-const TRIGGER = 'pull_request_target';
+const TRIGGER = 'workflow_run';
 
 describe('the watermark reader (K-LAYOUT-7)', () => {
   it('reads the bare line alone in a fenced block, with either fence and CRLF line endings', () => {
@@ -192,6 +192,8 @@ describe('the CLI the gate job runs', () => {
 
   it('prints true with no note off the trigger, and exits 2 on the trigger without a repository', () => {
     expect(runtimeBumpCli({ event: 'schedule', repo: '' })).toEqual({ code: 0, out: 'true' });
+    // kanon#1913: the deprecated trigger is still compared, not taken for a schedule.
+    expect(runtimeBumpCli({ event: 'pull_request_target', watch: 'on', repo: 'o/r', root: kanonTree('2.1.289'), run: gh(fenced('Watermark: 2.1.289')) })).toMatchObject({ code: 0, out: 'false' });
     expect(runtimeBumpCli({ event: TRIGGER, repo: '' })).toEqual({ code: 2, out: 'runtime-bump: GITHUB_REPOSITORY must be set' });
   });
 });

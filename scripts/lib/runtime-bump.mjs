@@ -49,8 +49,11 @@ const VERSION = /^\d+\.\d+\.\d+$/;
 /** The watermark line, exactly (`K-LAYOUT-7`). */
 const WATERMARK = /^Watermark: (\S+)$/;
 
-/** The one event that is the runtime-version trigger. */
-export const TRIGGER_EVENT = 'pull_request_target';
+/**
+ * The events that are the runtime-version trigger: the finished run of the workflow a push to the
+ * Overseer's caller starts (kanon#1913), and the deprecated `pull_request_target`.
+ */
+export const TRIGGER_EVENTS = ['workflow_run', 'pull_request_target'];
 
 /**
  * Compares two `VERSION`s numerically, part by part: negative when `a` is older, zero when equal,
@@ -137,7 +140,7 @@ export function runtimeOf(root) {
  * @returns {{ due: boolean, note: string }}
  */
 export function reviewDue({ event, runtime, ledger, watch = 'on' }) {
-  if (event !== TRIGGER_EVENT) return { due: true, note: '' };
+  if (!TRIGGER_EVENTS.includes(event)) return { due: true, note: '' };
   /** @param {string} why */
   const anyway = (why) => ({ due: true, note: `${why}, so the audit runs: a runtime change is never left unreviewed on a guess` });
   if (watch === 'off') {

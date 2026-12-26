@@ -603,7 +603,8 @@
         "actions": "write",
         "contents": "read",
         "id-token": "write",
-        "issues": "read"
+        "issues": "read",
+        "pull-requests": "read"
       },
       "reads": [
         "docs/qa/capability-ledger.md",

@@ -63,8 +63,14 @@
 //                            labelled, opened or dispatched, never a pusher. With a merge
 //                            queue the pusher is `github-merge-queue[bot]`, an App outside the
 //                            register, so that trigger is refused (kanon#79, docs/lanes.md):
-//                            the merge lane's sweep waits for its schedule, and the rebase
-//                            lane starts on the merged pull request instead (kanon#484).
+//                            the merge lane's sweep waits for its schedule. The rebase lane
+//                            and the Overseer judge who merged instead, below.
+//   workflow_run, merge      THE REBASE LANE AND THE OVERSEER set `LANE_GATE_WORKFLOW_RUN=merge`
+//                            (kanon#1913). On a finished run that a push to the default branch
+//                            started, they are judged by who merged the pull requests that push
+//                            carried, never the pusher: on a merge queue that is the queue. See
+//                            `mergersOf`. A direct push is no merge, and is refused, whoever made
+//                            it. A run any other event started is judged as above.
 //   workflow_run, review     THE REVIEW LANE sets `LANE_GATE_WORKFLOW_RUN=review-label` and
 //                            is judged by whoever applied the review label on the PR, not the
 //                            pusher (kanon#81). Its CI completion is a deferred label: a label
@@ -178,7 +184,7 @@ const MEMBER_PERMISSIONS = ['admin', 'maintain', 'push', 'triage'];
  *   review?: { user?: User, author_association?: string },
  *   comment?: { user?: User, author_association?: string },
  *   pull_request?: { merged?: boolean, merged_by?: User },
- *   workflow_run?: { triggering_actor?: User, actor?: User, head_sha?: string, head_repository?: { full_name?: string } },
+ *   workflow_run?: { event?: string, head_branch?: string | null, triggering_actor?: User, actor?: User, head_sha?: string, head_repository?: { full_name?: string } },
  *   schedule?: string,
  *   repository?: { default_branch?: string },
  * }} GitHubEvent
@@ -292,6 +298,73 @@ export function reviewLabeller(sha, pullsFor, eventsOf, fork) {
   return login
     ? { actor: { login, source: `user who applied the review label on #${pr.number}` } }
     : { refuse: `pull request #${pr.number}'s timeline names no one who applied its review label` };
+}
+
+/** The repository activity types that are a merge; a direct push is `push` or `force_push`. */
+export const MERGE_ACTIVITIES = ['pr_merge', 'merge_queue_merge'];
+
+/** The most commits `mergersOf` follows in one push: a merge queue groups at most 100 pull requests. */
+export const MAX_PUSH_COMMITS = 100;
+
+/**
+ * @typedef {{ activity_type?: string, before?: string, after?: string }} Activity
+ * @typedef {{ number?: number, merged_at?: string | null, merge_commit_sha?: string | null, base?: { ref?: string } }} MergedRef
+ */
+
+/**
+ * On a merge-judged lane's `workflow_run`, the actors are the people and Apps who merged what the
+ * push carried (kanon#1913). One queue push can carry several merges, and only its last commit has
+ * runs, so judging that commit alone would admit a run another merge in the group helped cause.
+ * Every merge in the push is found, and the gate admits only when each merger is a member.
+ *
+ * GITHUB SAYS WHETHER IT WAS A MERGE: the repository's activity names the push that left the branch
+ * at this commit, its type and the commit before it. A direct push is refused by that type even when
+ * its commits belong to a pull request. From the pushed commit back to the one before, along first
+ * parents, each commit must resolve to a pull request merged into the default branch whose
+ * `merge_commit_sha` is that commit, or a later one of this push (a rebase merge leaves several
+ * commits, and names the last). Anything unresolved refuses the whole push.
+ *
+ * @param {{ head_sha?: string, head_branch?: string | null }} run the finished run
+ * @param {string | undefined} defaultBranch
+ * @param {{
+ *   activities: (settled: (found: Activity[]) => boolean) => Activity[],
+ *   pullsFor: (sha: string, settled: (found: MergedRef[]) => boolean) => MergedRef[],
+ *   parentOf: (sha: string) => string | undefined,
+ *   mergedBy: (n: number) => string | undefined,
+ * }} reads the branch's activity, newest first; the pull requests of a commit; its first parent;
+ *   and who merged a pull request. `settled` says whether an answer is the one waited for: GitHub
+ *   may list a push or its pull request a moment late, so the first two read again until it is
+ * @returns {{ actors: Actor[] } | { refuse: string }} the last merge first
+ */
+export function mergersOf({ head_sha: head, head_branch: branch }, defaultBranch, { activities, pullsFor, parentOf, mergedBy }) {
+  if (!head) return { refuse: 'the workflow_run event names no head commit' };
+  if (!defaultBranch) return { refuse: 'the event names no default branch' };
+  if (branch !== defaultBranch) return { refuse: `the finished run was on a push to \`${branch ?? ''}\`, not to the default branch \`${defaultBranch}\`` };
+  const short = (/** @type {string} */ sha) => sha.slice(0, 7);
+  const isIt = (/** @type {Activity} */ a) => a.after === head;
+  const push = activities((found) => found.some(isIt)).find(isIt);
+  if (!push) return { refuse: `GitHub's activity for \`${defaultBranch}\` lists no push that left it at ${short(head)}, so whether it was a merge is unknown` };
+  if (!MERGE_ACTIVITIES.includes(push.activity_type ?? '')) return { refuse: `${short(head)} reached \`${defaultBranch}\` by a direct push (\`${push.activity_type ?? ''}\`), not a merge` };
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {Map<number, Actor>} */
+  const mergers = new Map();
+  for (let sha = head; sha !== push.before;) {
+    if (seen.size >= MAX_PUSH_COMMITS) return { refuse: `the push of ${short(head)} carries more than ${MAX_PUSH_COMMITS} commits, so not every merge in it was read` };
+    seen.add(sha);
+    const isMerge = (/** @type {MergedRef} */ p) => Boolean(p.number && p.merged_at) && p.base?.ref === defaultBranch && seen.has(p.merge_commit_sha ?? '');
+    const pr = pullsFor(sha, (found) => found.some(isMerge)).find(isMerge);
+    if (!pr?.number) return { refuse: `${short(sha)} resolves to no pull request merged into \`${defaultBranch}\`` };
+    if (!mergers.has(pr.number)) {
+      const login = mergedBy(pr.number);
+      if (!login) return { refuse: `pull request #${pr.number} names no one who merged it` };
+      mergers.set(pr.number, { login, source: `user who merged #${pr.number}` });
+    }
+    const parent = parentOf(sha);
+    if (!parent) return { refuse: `${short(sha)} has no parent, so the push it belongs to could not be followed` };
+    sha = parent;
+  }
+  return mergers.size ? { actors: [...mergers.values()] } : { refuse: `the push of ${short(head)} carries no commit` };
 }
 
 /**
@@ -432,37 +505,65 @@ export function main(env = process.env, { sleep = sleepSync } = {}) {
   };
 
   // A pure read of the payload, except on the review lane's `workflow_run`, which asks the API
-  // who applied the review label. A failed read fails the step by name, as the lookups below do.
-  /** @type {ActorResult} */
+  // who applied the review label, and on a merge-judged lane's, which asks it who merged. A failed
+  // read fails the step by name, as the lookups below do.
+  /** @type {{ actors: Actor[] } | { refuse: string }} */
   let who;
   if (eventName === 'workflow_run' && env.LANE_GATE_WORKFLOW_RUN === 'review-label') {
     const wr = event.workflow_run ?? {};
     const headRepo = wr.head_repository?.full_name;
     try {
-      who = reviewLabeller(
+      const labeller = reviewLabeller(
         wr.head_sha,
         () => retried(() => JSON.parse(ghApi([`repos/${repo}/commits/${wr.head_sha}/pulls`]))),
         (n) => retried(() => JSON.parse(ghApi(['--paginate', '--slurp', `repos/${repo}/issues/${n}/events?per_page=100`]))).flat(),
         headRepo && headRepo.toLowerCase() !== repo.toLowerCase() ? headRepo : undefined,
       );
+      who = 'refuse' in labeller ? labeller : { actors: [labeller.actor] };
     } catch (e) {
       console.log(`::error title=Membership gate::could not read who applied the review label for ${wr.head_sha ?? 'the head'} on ${repo}${afterAttempts(e)}: ${stderrOf(e)}`);
       return 1;
     }
+  } else if (eventName === 'workflow_run' && env.LANE_GATE_WORKFLOW_RUN === 'merge' && event.workflow_run?.event === 'push') {
+    const wr = event.workflow_run;
+    const branch = event.repository?.default_branch;
+    /**
+     * A list, read again while it isn't the one waited for, then taken as it is.
+     * @template T @param {string[]} args @param {(found: T[]) => boolean} settled @returns {T[]}
+     */
+    const settle = (args, settled) => {
+      for (let attempt = 1; ; attempt++) {
+        const found = /** @type {T[]} */ (retried(() => JSON.parse(ghApi(args))));
+        if (settled(found) || attempt >= READ_ATTEMPTS) return found;
+        sleep(1000 * 2 ** (attempt - 1));
+      }
+    };
+    try {
+      who = mergersOf(wr, branch, {
+        activities: (settled) => settle([`repos/${repo}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}&per_page=100`], settled),
+        pullsFor: (sha, settled) => settle([`repos/${repo}/commits/${sha}/pulls`], settled),
+        parentOf: (sha) => retried(() => JSON.parse(ghApi([`repos/${repo}/git/commits/${sha}`]))).parents?.[0]?.sha,
+        mergedBy: (n) => retried(() => JSON.parse(ghApi([`repos/${repo}/pulls/${n}`]))).merged_by?.login,
+      });
+    } catch (e) {
+      console.log(`::error title=Membership gate::could not read who merged ${wr.head_sha ?? 'the head'} on ${repo}${afterAttempts(e)}, so nothing was admitted: ${stderrOf(e)}`);
+      return 1;
+    }
   } else {
-    who = triggeringActor(eventName, event, env);
+    const one = triggeringActor(eventName, event, env);
+    who = 'refuse' in one ? one : { actors: [one.actor] };
   }
   if ('refuse' in who) {
     output('actor', '');
     refuse(`Refused because ${who.refuse}.`);
     return 0;
   }
-  const { actor } = who;
-  output('actor', actor.login);
-
   try {
-    const verdict = decide(actor, {
+    /** @type {Map<string, string> | undefined} */
+    let register;
+    const lookups = {
       registeredApps: () => {
+        if (register) return register;
         let text;
         try {
           text = retried(() => nonEmpty(ghApi([`repos/${repo}/contents/docs/qa/agent-identities.md`, '-H', 'Accept: application/vnd.github.raw']), 'the App register'));
@@ -470,16 +571,21 @@ export function main(env = process.env, { sleep = sleepSync } = {}) {
           if (/\b404\b/.test(stderrOf(e))) return new Map();
           throw new Error(`could not read the App register from the default branch of ${repo}${afterAttempts(e)}: ${stderrOf(e)}`);
         }
-        return parseAppRegister(text);
+        register = parseAppRegister(text);
+        return register;
       },
-      permissionOf: (login) => {
+      permissionOf: (/** @type {string} */ login) => {
         try {
           return retried(() => JSON.parse(ghApi([`repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, '--jq', '{permissions: .user.permissions, role_name}'])));
         } catch (e) {
           throw new Error(`could not read ${login}'s permission on ${repo}${afterAttempts(e)}: ${stderrOf(e)}`);
         }
       },
-    });
+    };
+    // Every actor must be a member: a push that carried several merges has several (kanon#1913).
+    const judged = who.actors.map((a) => ({ actor: a, verdict: decide(a, lookups) }));
+    const { actor, verdict } = /** @type {typeof judged[number]} */ (judged.find((j) => !j.verdict.member) ?? judged[0]);
+    output('actor', actor.login);
     if (verdict.member) {
       // THE CALLER'S KANON PIN (kanon#69): a lane run from a branch other than the default runs
       // the version the default branch pins, or not at all. Checked for members only, so a
@@ -502,10 +608,13 @@ export function main(env = process.env, { sleep = sleepSync } = {}) {
         return 0;
       }
       output('member', 'true');
-      console.log(`→ ${actor.login}, the ${actor.source}, is a member: ${verdict.reason}`);
-      summary(`Membership gate: ${actor.login}, the ${actor.source}, is a member (${verdict.reason}).`);
+      for (const { actor: a, verdict: v } of judged) {
+        console.log(`→ ${a.login}, the ${a.source}, is a member: ${v.reason}`);
+        summary(`Membership gate: ${a.login}, the ${a.source}, is a member (${v.reason}).`);
+      }
     } else {
-      refuse(`Refused ${actor.login}, the ${actor.source} of this ${eventName} event: ${verdict.reason}.`);
+      const group = judged.length > 1 ? ` The push carried ${judged.length} merges, and the lane runs only when a member made each.` : '';
+      refuse(`Refused ${actor.login}, the ${actor.source} of this ${eventName} event: ${verdict.reason}.${group}`);
     }
     return 0;
   } catch (e) {

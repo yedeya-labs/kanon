@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { defaultBranchFile } from './lib/declarations.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
-import { LEDGER, reviewDue, runtimeOf } from './lib/runtime-bump.mjs';
+import { LEDGER, reviewDue, runtimeOf, TRIGGER_EVENTS } from './lib/runtime-bump.mjs';
 
 /** This Kanon tree's root. */
 const KANON_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -28,7 +28,7 @@ const KANON_ROOT = fileURLToPath(new URL('..', import.meta.url));
  * @returns {{ code: number, out: string, note?: string }}
  */
 export function runtimeBumpCli({ event = process.env.GITHUB_EVENT_NAME ?? '', repo = process.env.GITHUB_REPOSITORY, root = KANON_ROOT, run, watch = process.env.CAPABILITY_WATCH ?? '' } = {}) {
-  if (event === 'pull_request_target' && !repo) return { code: 2, out: 'runtime-bump: GITHUB_REPOSITORY must be set' };
+  if (TRIGGER_EVENTS.includes(event) && !repo) return { code: 2, out: 'runtime-bump: GITHUB_REPOSITORY must be set' };
   const { due, note } = reviewDue({
     event,
     watch,

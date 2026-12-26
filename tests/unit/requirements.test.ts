@@ -269,12 +269,12 @@ describe('requirements.json', () => {
 
     // #452 (#79): a merge through a merge queue doesn't start a lane that runs on CI finishing on
     // the default branch, since the queue's push is the run's actor and the gate turns it away;
-    // unless its caller also starts it on the merged pull request (#484), which the queue doesn't
-    // change.
-    it('says what a merge queue changes for exactly the lanes that run on CI finishing on the default branch and not on a merge', () => {
-      const ciOnDefault = Object.entries(TRIGGERS).filter(([, t]) => t.ci === 'default' && !t.merged).map(([l]) => l).sort();
+    // unless its gate judges who merged (#1913), as the rebase lane's does.
+    it('says what a merge queue changes for exactly the lanes that run on CI finishing on the default branch and judge the pusher', () => {
+      const judgesMerger = (lane: string) => /^ +LANE_GATE_WORKFLOW_RUN: merge$/m.test(readFileSync(join(ROOT, '.github/workflows', `${lane}.yml`), 'utf8'));
+      const ciOnDefault = Object.entries(TRIGGERS).filter(([l, t]) => t.ci === 'default' && !judgesMerger(l)).map(([l]) => l).sort();
       expect(ciOnDefault.length).toBeGreaterThan(0);
-      expect(Object.entries(TRIGGERS).filter(([, t]) => t.ci === 'default' && t.merged).map(([l]) => l)).toEqual(['agent-rebase']);
+      expect(Object.entries(TRIGGERS).filter(([l, t]) => t.ci === 'default' && judgesMerger(l)).map(([l]) => l)).toEqual(['agent-rebase']);
       expect(Object.entries(cat.lanes).filter(([, e]) => e.mergeQueue !== undefined).map(([l]) => l).sort()).toEqual(ciOnDefault);
     });
 

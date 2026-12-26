@@ -245,11 +245,11 @@ jobs:
             and out of the hot path. The repository is ${{ github.repository }}.
 
             THIS RUN'S TRIGGER is `${{ github.event_name }}`. `schedule` is the weekly audit and
-            `workflow_dispatch` a member's request. `pull_request_target` is the RUNTIME-VERSION
-            TRIGGER: a merged pull request moved this repository's Kanon pin, and the lane ran
+            `workflow_dispatch` a member's request. `workflow_run` (or `pull_request_target`, its
+            older form) is the RUNTIME-VERSION TRIGGER: a merged pull request moved this repository's Kanon pin, and the lane ran
             you only because the agent runtime is now newer than the capability ledger's
-            watermark. Two rules below change on it: the capability review is due whatever the
-            week, and a `degraded` store is expected.
+            watermark. On it the capability review is due whatever the week, and the telemetry
+            read isn't run. On `pull_request_target` alone, a `degraded` store is expected.
 
             WHAT YOU WRITE. You file nothing, comment on nothing and close nothing: your
             token reads only. You write ONE file, `qa-overseer-audit.json` at the repository
@@ -342,7 +342,7 @@ jobs:
               self-evident). Coverage gaps: the routes the Explorer's summaries list against
               `coverage.json`. When the store is absent or degraded, say so in the audit, and
               audit from GitHub alone: an unreadable store is a finding, not a pass. EXCEPT ON
-              THE RUNTIME-VERSION TRIGGER (`pull_request_target`): the store's role trusts only
+              `pull_request_target`: the store's role trusts only
               the default branch's ref, and this event's token names the pull request instead,
               so a `degraded` store is EXPECTED there. Say in one line that the store is not
               read on this trigger, and raise no finding for it. An `absent` store is judged as
@@ -362,7 +362,7 @@ jobs:
               store hook. When a file is missing,
               REPORT THAT STATUS, in those words, and nothing more: a missing file NEVER means
               that the telemetry store, the QA store or telemetry itself is absent or not
-              installed, so never say so. ON THE RUNTIME-VERSION TRIGGER (`pull_request_target`)
+              installed, so never say so. ON THE RUNTIME-VERSION TRIGGER
               the status is `not run on this trigger`: report it as it is, in one line, and raise
               no finding for it.
             - The prompt-cache TTL, as facts you do not derive: paste ALL of
@@ -416,7 +416,7 @@ jobs:
               THE AUDIT, in any form, with any value, under any decoration: any of them would
               make a block-less audit the anchor and orphan the real one. Write "capability
               state not carried this run" and name no field.
-              DUE TEST: ON THE RUNTIME-VERSION TRIGGER (`pull_request_target`) THE REVIEW IS
+              DUE TEST: ON THE RUNTIME-VERSION TRIGGER THE REVIEW IS
               ALWAYS DUE, whatever the week: skip this test and run it, because the runtime
               moved since the last review. Otherwise: if the last capability audit's line reads
               `ran, through …` AND that audit is dated in the CURRENT ISO week (Monday to

@@ -109,17 +109,24 @@ name: Overseer
 # THE CALLER'S TRIGGERS — this lane's contract with it:
 #   schedule: "0 7 * * 1"      — weekly, Monday 07:00 UTC (the reference adopter's)
 #   workflow_dispatch          — no inputs
-#   pull_request_target: types: [closed], branches: [<default branch>],
-#     paths: [<the caller's own file>]
-#                              — optional: the runtime-version trigger (kanon#423). A merged
+#   workflow_run: workflows: [Overseer trigger], types: [completed],
+#     branches: [<default branch>]
+#                              — optional: the runtime-version trigger (kanon#423, #1913). That
+#                                workflow runs on a push to the default branch that changes the
+#                                caller, and does nothing else: a `push` can't start the lane
+#                                itself, since claude-code-action refuses that event. A merged
 #                                pull request that moves the caller's Kanon pin; the gate job
 #                                audits only when the adoption record turns the capability
 #                                watch on (kanon#477) and the agent runtime is newer than the
 #                                ledger's watermark (see below), and the capability review is
-#                                then due whatever the week. The store's role trusts only the default
-#                                branch's ref, and this event's token names the pull request,
-#                                so the export is `degraded` on it: expected, and the prompt
-#                                says it is not a finding.
+#                                then due whatever the week. The telemetry store refuses the
+#                                event, so that read isn't tried on it.
+#   pull_request_target: types: [closed], branches, paths: [<the caller's own file>]
+#                              — deprecated (kanon#1913), still taken: the runtime-version trigger
+#                                before, which GitHub blocks by default on public repositories.
+#                                Its token names the pull request, which the QA store's role
+#                                doesn't trust, so the export is `degraded` on it: expected, and
+#                                the prompt says it is not a finding.
 # OPTIONAL SECRET: QA_STORE_BUCKET
 # OPTIONAL SECRET: QA_STORE_ROLE_ARN
 # OPTIONAL SECRET: KANON_TELEMETRY_READER_ROLE
@@ -193,17 +200,22 @@ jobs:
   # THE MEMBERSHIP GATE (K-AGENT-45, kanon#46), in a job of its own, before any token is minted
   # or the store is read. ONLY THE CALLER'S TRIGGERS: as a called workflow it runs on whatever
   # its caller is called on (Kanon's smoke calls it on pull requests). The runtime-version
-  # trigger is a `pull_request_target` that closed a pull request by merging it: a pull request
-  # closed unmerged is turned away here, and the gate step judges the member who merged it,
-  # `pull_request.merged_by`, who on a merge-queue merge is the member who queued it.
+  # trigger is a finished run that a push to the default branch started (kanon#1913), and the gate
+  # step judges whoever merged each pull request that push carried, who on a merge queue is the
+  # member who queued it; a direct push is refused there. The deprecated `pull_request_target` is
+  # taken only as a merge, judged by `pull_request.merged_by`.
   gate:
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.conclusion == 'success') ||
       (github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      # Who merged the pull request behind a pushed commit (kanon#1913). On a private repository
+      # GitHub answers both reads with a 403 without it (measured 2026-12-25).
+      pull-requests: read
     outputs:
       member: ${{ steps.gate.outputs.member }}
       due: ${{ steps.runtime.outputs.due }}
@@ -218,6 +230,7 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          LANE_GATE_WORKFLOW_RUN: merge
         run: node "$KANON/scripts/lane-gate.mjs"
       # IS THE CAPABILITY WATCH ON? (`K-LAYOUT-10`, kanon#477): the adoption record's
       # `Capability watch:` choice, off by default, read from the default branch (`K-MERGE-17`)
@@ -336,12 +349,12 @@ jobs:
   # a token from this workflow file whichever of its jobs minted it (§2.2), so that shape, and the
   # `export` job's, are what keep the set to these two. A refusal (a run on another ref, a
   # suspended registration) is a `failed` read, said, and green; an unregistered repository's is
-  # `not configured`. On the runtime-version trigger it doesn't run at all: the store refuses a
-  # `pull_request_target` token, so the read is `not run on this trigger` (the Owner's decision on
+  # `not configured`. On the runtime-version trigger it doesn't run at all: the store admits a
+  # schedule's or a dispatch's token alone, so the read is `not run on this trigger` (the Owner's decision on
   # kanon#499).
   telemetry:
     needs: gate
-    if: needs.gate.outputs.member == 'true' && needs.gate.outputs.due == 'true' && needs.gate.outputs.reader == 'true' && github.event_name != 'pull_request_target'
+    if: needs.gate.outputs.member == 'true' && needs.gate.outputs.due == 'true' && needs.gate.outputs.reader == 'true' && github.event_name != 'workflow_run' && github.event_name != 'pull_request_target'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -408,7 +421,7 @@ jobs:
       # repository doesn't send telemetry; `not run on this trigger` on the runtime-version
       # trigger; this attempt's read's own `ran` or `not configured` (not registered yet); anything
       # else, the gate's `unknown` among it, `failed`.
-      telemetry-status: ${{ needs.gate.outputs.reader == 'false' && 'not configured' || github.event_name == 'pull_request_target' && 'not run on this trigger' || (needs.telemetry.outputs.attempt == github.run_attempt && (needs.telemetry.outputs.status == 'ran' || needs.telemetry.outputs.status == 'not configured')) && needs.telemetry.outputs.status || 'failed' }}
+      telemetry-status: ${{ needs.gate.outputs.reader == 'false' && 'not configured' || (github.event_name == 'workflow_run' || github.event_name == 'pull_request_target') && 'not run on this trigger' || (needs.telemetry.outputs.attempt == github.run_attempt && (needs.telemetry.outputs.status == 'ran' || needs.telemetry.outputs.status == 'not configured')) && needs.telemetry.outputs.status || 'failed' }}
       telemetry-artifact-name: kanon-overseer-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
     secrets:
       app-id: ${{ secrets.AUTHOR_APP_ID }}
