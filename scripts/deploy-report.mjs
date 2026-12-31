@@ -2,7 +2,8 @@
 // written by a script in the `report` jobs, never by a model, with the workflow token's
 // `issues: write` and nothing else: no checkout, no cloud credential.
 //
-// TWO ISSUES PER ENVIRONMENT AT MOST, EACH FOUND BY ITS TITLE.
+// TWO ISSUES PER ENVIRONMENT AT MOST, EACH FOUND BY ITS TITLE, among the open `bug` issues the
+// workflow token opened: one a person opened with the same title is not the lane's (kanon#1943).
 //   • `Deploy to <environment> failed`: a failure (`failed`) or a refusal (`refused`, `K-SHIP-8`'s
 //     "announce a refusal") files it, or comments on it when one is open.
 //   • `Smoke check on <environment> failed` (plan 0013 §7.2, decision 4): a deploy that landed and
@@ -42,6 +43,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { ghApi, splitEnvironments } from './deploy-gate.mjs';
+import { REPORT_AUTHOR } from './deploy-diagnose.mjs';
 import { classifyEnvironment, classifyRelease } from './deploy-row.mjs';
 import { plan } from './issue-triage-defaults.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
@@ -64,16 +66,23 @@ export const severity = (/** @type {string} */ role) => (role === ROLES.producti
 /** The most pages of open issues read to find the environment's. */
 const MAX_PAGES = 10;
 
+/** Whether an issue carries the `bug` label, as the REST API lists it. @param {any} issue */
+const isBug = (issue) => (issue?.labels ?? []).some((/** @type {any} */ l) => (typeof l === 'string' ? l : l?.name) === 'bug');
+
 /**
- * The open issue with exactly this title, or `null`: the environment's deploy issue by default.
+ * The open issue the lane filed with exactly this title, or `null`: the environment's deploy issue
+ * by default. The lane's own is the workflow token's (`REPORT_AUTHOR`) and carries `bug`, the
+ * predicate the diagnose lane reads it by (`reportedIssues`), so producer and consumer agree. An
+ * issue someone else opened with the same title is never the lane's: a failure doesn't comment on
+ * it and a success doesn't close it (kanon#1943, `K-AGENT-45`).
  * @param {import('./deploy-gate.mjs').Api} api @param {string} repo @param {string} environment
  * @param {string} [title]
  */
 export function findIssue(api, repo, environment, title = issueTitle(environment)) {
   for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const list = api(`repos/${repo}/issues?state=open&per_page=100&page=${page}`);
+    const list = api(`repos/${repo}/issues?state=open&labels=bug&creator=${encodeURIComponent(REPORT_AUTHOR)}&per_page=100&page=${page}`);
     const items = Array.isArray(list) ? list : [];
-    const hit = items.find((/** @type {any} */ i) => !i?.pull_request && i?.title === title);
+    const hit = items.find((/** @type {any} */ i) => !i?.pull_request && i?.title === title && i?.user?.login === REPORT_AUTHOR && isBug(i));
     if (hit) return hit;
     if (items.length < 100) return null;
   }

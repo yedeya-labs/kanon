@@ -9,6 +9,7 @@ import {
   classifyEnvironment, classifyRelease, DEPLOY_ARTIFACT_FILE, deployArtifactName, environmentRow, isHeld, releaseRow,
 } from '../../scripts/deploy-row.mjs';
 import { callerFile, issueOf, issueTitle, report, reportFrom, smokeIssueTitle } from '../../scripts/deploy-report.mjs';
+import { REPORT_AUTHOR } from '../../scripts/deploy-diagnose.mjs';
 import { DEFAULT_MILESTONE, PIPELINE_MILESTONE, plan } from '../../scripts/issue-triage-defaults.mjs';
 import { deployCallerFile } from '../../cli/init.mjs';
 import { loadRequirements } from '../../cli/callers.mjs';
@@ -976,10 +977,12 @@ describe("deploy-row.mjs: the release's row, only when the run stopped before an
 
 describe("deploy-report.mjs: one issue per environment (plan 0010 §8, decision 10)", () => {
   /** GitHub's issues as a fixture: the open ones, and every write. */
-  const issues = (open: Array<{ number: number, title: string }> = []) => {
+  const issues = (open: Array<{ number: number, title: string, user?: { login: string }, labels?: Array<{ name: string }> }> = []) => {
     const writes: Array<{ path: string, method?: string, body?: unknown }> = [];
+    // An open issue is the lane's own unless the fixture says otherwise: the workflow token's, with `bug`.
+    const listed = open.map((i) => ({ user: { login: REPORT_AUTHOR }, labels: [{ name: 'bug' }], ...i }));
     const api = (path: string, opts: { method?: string, body?: unknown } = {}) => {
-      if (!opts.method || opts.method === 'GET') return path.includes('page=1') ? open : [];
+      if (!opts.method || opts.method === 'GET') return path.includes('page=1') ? listed : [];
       writes.push({ path, ...opts });
       return { number: 42 };
     };
@@ -1072,6 +1075,32 @@ describe("deploy-report.mjs: one issue per environment (plan 0010 §8, decision 
     const { api, writes } = issues([{ number: 7, title: issueTitle('staging') }, { number: 8, title: 'Deploy to staging failed again' }]);
     expect(report({ ...base, api, environment: 'staging', role: 'pre-production', position: 1, outcome: 'failed', failed_stage: 'deploy' })).toEqual({ action: 'commented', number: 7 });
     expect(writes.map((x) => [x.method, x.path])).toEqual([['POST', 'repos/acme/app/issues/7/comments']]);
+  });
+
+  it("counts an open issue as the environment's only when the lane filed it: the workflow token's, labelled `bug`, as the diagnose lane reads it (kanon#1943, K-AGENT-45; MUTATION: dropping either half of the author-and-label check in findIssue turns this red)", () => {
+    const stranger = { user: { login: 'someone' }, labels: [] as Array<{ name: string }> };
+    const unlabelled = { labels: [] as Array<{ name: string }> };
+    const others = (extra: object) => [
+      { number: 7, title: issueTitle('production'), ...extra },
+      { number: 9, title: smokeIssueTitle('production'), ...extra },
+    ];
+    for (const extra of [stranger, { ...stranger, labels: [{ name: 'bug' }] }, unlabelled]) {
+      // A failure files the lane's own `bug` + `sev:*` issue, and never comments on the other.
+      for (const outcome of ['failed', 'refused', 'smoke_failed']) {
+        const { api, writes } = issues(others(extra));
+        expect(report({ ...base, api, environment: 'production', role: 'production', position: 2, outcome, failed_stage: 'deploy' })).toEqual({ action: 'filed', number: 42 });
+        expect(writes.map((x) => [x.method, x.path])).toEqual([['POST', 'repos/acme/app/issues']]);
+        expect(writes[0]!.body).toMatchObject({ labels: ['bug', 'sev:high'] });
+      }
+      // A success closes neither.
+      const { api, writes } = issues(others(extra));
+      expect(report({ ...base, api, environment: 'production', role: 'production', position: 2, outcome: 'ok' })).toEqual({ action: 'none' });
+      expect(writes).toEqual([]);
+    }
+    // The lane's own issue, listed after a stranger's with the same title, is the one it comments on.
+    const { api, writes } = issues([{ number: 5, title: issueTitle('staging'), ...stranger }, { number: 7, title: issueTitle('staging') }]);
+    expect(report({ ...base, api, environment: 'staging', role: 'pre-production', position: 1, outcome: 'failed', failed_stage: 'deploy' })).toEqual({ action: 'commented', number: 7 });
+    expect(writes.map((x) => x.path)).toEqual(['repos/acme/app/issues/7/comments']);
   });
 
   it("outputs the issue a failure filed or commented on, for the announcement's link, and none after a close (plan 0011 N9)", () => {
@@ -1371,10 +1400,12 @@ describe('live, smoke failed: the deploy job succeeds, the verdict stops the cha
 });
 
 describe('the smoke issue (plan 0013 §7.2, decision 4)', () => {
-  const issues = (open: Array<{ number: number, title: string }> = []) => {
+  const issues = (open: Array<{ number: number, title: string, user?: { login: string }, labels?: Array<{ name: string }> }> = []) => {
     const writes: Array<{ path: string, method?: string, body?: unknown }> = [];
+    // An open issue is the lane's own unless the fixture says otherwise: the workflow token's, with `bug`.
+    const listed = open.map((i) => ({ user: { login: REPORT_AUTHOR }, labels: [{ name: 'bug' }], ...i }));
     const api = (path: string, opts: { method?: string, body?: unknown } = {}) => {
-      if (!opts.method || opts.method === 'GET') return path.includes('page=1') ? open : [];
+      if (!opts.method || opts.method === 'GET') return path.includes('page=1') ? listed : [];
       writes.push({ path, ...opts });
       return { number: 42 };
     };
